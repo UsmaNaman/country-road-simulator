@@ -222,98 +222,129 @@ function hands(g, steer) {
   const turn = -steer * 3.6;
   const k = dusk ? 0.5 : 1;
   const glove = shade('#6b4a35', k),
-    gloveHi = shade('#8d654b', k),
-    gloveLo = shade('#47301f', k),
-    seam = shade('#2c1d13', k);
+    gloveHi = shade('#8a6248', k),
+    gloveLo = shade('#3e2a1c', k),
+    seam = shade('#24170f', k);
   const coat = shade('#2f3f55', k),
-    coatHi = shade('#43597a', k),
-    coatLo = shade('#1c2634', k);
+    coatHi = shade('#41577a', k),
+    coatLo = shade('#1b2431', k);
   for (const dir of [-1, 1]) {
     const a = dir * 0.72 + turn; // angle from the top of the rim
     const hx = Math.sin(a) * WHEEL_R,
       hy = WHEEL_Y - Math.cos(a) * WHEEL_R;
     const c = Math.cos(a),
       s = Math.sin(a);
-    // local frame at the hand: +x along the rim (clockwise), +y in towards the hub; +dir*x points to the spoke
-    const L = (x, y) => [hx + x * c - y * s, hy + x * s + y * c];
+    // local frame at the grip: u along the rim (clockwise), v outward from the hub
+    const L = (u, v) => [hx + u * c + v * s, hy + u * s - v * c];
 
-    // forearm: from the wrist (inside the rim, towards the spoke) down and out to an elbow below the screen
-    const [wx, wy] = L(dir * 36, 26);
-    const dx = dir * 250,
-      dy = 330 - wy;
-    const len = Math.hypot(dx, dy),
+    // forearm: from the back of the hand, outside the rim, down to an elbow by the driver's side
+    const [bx, by] = L(0, 40);
+    const ex = dir * 560,
+      ey = 460;
+    const dx = ex - bx,
+      dy = ey - by,
+      len = Math.hypot(dx, dy),
       nx = -dy / len,
       ny = dx / len;
     const band = (w0, w1, t0, t1, off = 0) => {
-      const p = (t, w, sgn) => [wx + dx * t + nx * (sgn * w + off), wy + dy * t + ny * (sgn * w + off)];
+      const p = (t, w, sgn) => [bx + dx * t + nx * (sgn * w + off), by + dy * t + ny * (sgn * w + off)];
       return [p(t0, w0, 1), p(t1, w1, 1), p(t1, w1, -1), p(t0, w0, -1)];
     };
-    poly(g, band(25, 32, -0.06, 0.16), gloveLo); // glove wrist
-    poly(g, band(36, 60, 0.12, 1.05), coat); // sleeve, widening towards the elbow
-    poly(g, band(9, 15, 0.22, 1.05, -dir * 20), coatHi); // light along the top of the sleeve
-    poly(g, band(38, 40, 0.11, 0.2), coatLo); // cuff
-    g.strokeStyle = shade('#121820', k);
-    g.lineWidth = 2;
+    // sleeve: a rounded tube widening towards the elbow, lit along its upper side, with a few creases
+    const at = (t, off) => [bx + dx * t + nx * off, by + dy * t + ny * off];
+    const wAt = (t) => 30 + 40 * t;
+    const mid = at(0.5, 0);
+    const lit = g.createLinearGradient(mid[0] + nx * 50 * dir, mid[1] + ny * 50 * dir, mid[0] - nx * 50 * dir, mid[1] - ny * 50 * dir);
+    lit.addColorStop(0, coatHi);
+    lit.addColorStop(0.45, coat);
+    lit.addColorStop(1, coatLo);
+    g.fillStyle = lit;
     g.beginPath();
-    const [c0, c1] = band(38, 40, 0.2, 0.2);
-    g.moveTo(c0[0], c0[1]);
-    g.lineTo(c1[0], c1[1]);
+    let q = at(0.04, wAt(0.04));
+    g.moveTo(q[0], q[1]);
+    let c1 = at(0.5, wAt(0.5) + 8),
+      e1 = at(1, wAt(1));
+    g.quadraticCurveTo(c1[0], c1[1], e1[0], e1[1]);
+    q = at(1, -wAt(1));
+    g.lineTo(q[0], q[1]);
+    c1 = at(0.5, -wAt(0.5) - 8);
+    e1 = at(0.04, -wAt(0.04));
+    g.quadraticCurveTo(c1[0], c1[1], e1[0], e1[1]);
+    g.closePath();
+    g.fill();
+    g.strokeStyle = shade('#121922', k);
+    g.lineWidth = 2;
     g.stroke();
+    for (const [t, o, l] of [[0.2, -8, 18], [0.3, 10, 22], [0.42, -4, 26]]) {
+      const [cx0, cy0] = at(t, o - l / 2),
+        [cx1, cy1] = at(t + 0.03, o + l / 2);
+      line(g, cx0, cy0, cx1, cy1, coatLo, 2.5);
+    }
+    poly(g, band(32, 35, 0.02, 0.09), coatLo); // cuff
 
     g.save();
     g.translate(hx, hy);
-    g.rotate(a);
-    g.lineCap = 'round';
-    // thumb, drawn first so it comes out from under the hand and lies along the inside of the rim towards the spoke
-    line(g, dir * 24, 20, dir * 62, 25, seam, 18);
-    line(g, dir * 24, 20, dir * 62, 25, gloveLo, 14);
-    line(g, dir * 36, 19, dir * 58, 22, glove, 5);
-    // back of the hand: narrow at the wrist (inside the rim), widening to the knuckles across the middle of the rim
-    smooth(g, [
-      [dir * 52, 40],
-      [dir * 10, 46],
-      [-dir * 30, 14],
-      [-dir * 42, -6],
-      [-dir * 36, -14],
-      [dir * 32, -14],
-      [dir * 42, -6],
-      [dir * 56, 18],
-    ]);
-    g.fillStyle = glove;
+    g.rotate(a); // now +x runs along the rim and -y points outward
+    // soft shadow the hand throws across the rim
+    g.fillStyle = 'rgba(0,0,0,0.28)';
+    g.beginPath();
+    g.ellipse(dir * 6, 10, 46, 20, 0, 0, Math.PI * 2);
     g.fill();
-    g.strokeStyle = seam;
-    g.lineWidth = 2;
-    g.stroke();
-    // fingers running forward over the rim from the knuckles, darkening as they curl over the far edge out of sight
-    const shadeF = g.createLinearGradient(0, -8, 0, -27);
-    shadeF.addColorStop(0, glove);
-    shadeF.addColorStop(1, gloveLo);
+    // fingers cross the front of the rim and curl away behind its inner edge, darkening as they go
+    const fade = g.createLinearGradient(0, -6, 0, 20);
+    fade.addColorStop(0, glove);
+    fade.addColorStop(1, gloveLo);
     for (let f = 0; f < 4; f++) {
-      const x = -dir * 29 + dir * f * 19;
-      g.fillStyle = shadeF;
+      const x = dir * (-26 + f * 17) + dir * 4;
+      g.fillStyle = fade;
       g.beginPath();
-      g.roundRect(x - 8.5, -27, 17, 22, [3, 3, 8, 8]);
+      g.roundRect(x - 8, -12, 16, 31 - Math.abs(f - 1.5) * 3, [4, 4, 8, 8]);
       g.fill();
       g.strokeStyle = seam;
       g.lineWidth = 1.5;
       g.stroke();
-      // knuckle catching the light
-      g.fillStyle = gloveHi;
-      g.beginPath();
-      g.ellipse(x, -9, 8, 4.5, 0, 0, Math.PI * 2);
-      g.fill();
     }
-    // light across the back of the hand, and the glove's stitched seam
-    g.fillStyle = gloveHi;
-    g.globalAlpha = 0.7;
+    // thumb: a short pad hooked over the inner edge of the rim beside the index finger
+    g.fillStyle = glove;
     g.beginPath();
-    g.ellipse(dir * 2, 10, 26, 10, dir * 0.5, 0, Math.PI * 2);
+    g.ellipse(-dir * 34, 4, 10, 15, dir * 0.5, 0, Math.PI * 2);
     g.fill();
-    g.globalAlpha = 1;
-    g.setLineDash([4, 4]);
-    line(g, dir * 34, 36, dir * 4, -4, seam, 1.5);
-    g.setLineDash([]);
-    g.lineCap = 'butt';
+    g.strokeStyle = seam;
+    g.lineWidth = 1.5;
+    g.stroke();
+    g.fillStyle = gloveHi;
+    g.beginPath();
+    g.ellipse(-dir * 36, 0, 4, 7, dir * 0.5, 0, Math.PI * 2);
+    g.fill();
+    // back of the hand, resting on the outside of the rim, with a row of knuckles along its front edge
+    g.beginPath();
+    g.moveTo(-34, -14);
+    for (let f = 0; f < 4; f++) {
+      const x0 = -34 + f * 17,
+        x1 = x0 + 17;
+      g.quadraticCurveTo((x0 + x1) / 2, -4, x1, -14);
+    }
+    g.bezierCurveTo(44, -30, 30, -52, 10, -54);
+    g.lineTo(-10, -54);
+    g.bezierCurveTo(-30, -52, -44, -30, -34, -14);
+    g.closePath();
+    const back = g.createLinearGradient(0, -54, 0, -6);
+    back.addColorStop(0, gloveLo);
+    back.addColorStop(0.6, glove);
+    back.addColorStop(1, gloveHi);
+    g.fillStyle = back;
+    g.fill();
+    g.strokeStyle = seam;
+    g.lineWidth = 2;
+    g.stroke();
+    // tendon lines and a stitched seam on the back of the glove
+    for (let f = 0; f < 3; f++) line(g, -12 + f * 12, -40, -17 + f * 17, -16, shade('#5b3f2c', k), 2);
+    // wrist strap with a press stud, as on leather driving gloves
+    g.fillStyle = gloveLo;
+    g.beginPath();
+    g.roundRect(-22, -53, 44, 9, 4);
+    g.fill();
+    circle(g, dir * 12, -48.5, 3.2, shade('#c9b48a', k), seam, 1);
     g.restore();
   }
 }
@@ -402,11 +433,68 @@ function glow(g, draw) {
 const WHEEL_R = 250; // a big wheel, close to the driver
 const WHEEL_Y = 62;
 
+// Gear lever and handbrake on the centre console, poking up in front of the lower centre stack. The lever leans
+// into D or R and back to N; the handbrake comes up whenever the car is standing still.
+function gearAndBrake(g, x, game, p) {
+  const k = dusk ? 0.5 : 1;
+  const target = p.v < -0.2 ? 0.32 : p.v > 0.2 ? -0.22 : 0;
+  game.gearLean = (game.gearLean || 0) + (target - (game.gearLean || 0)) * 0.15;
+  game.handbrake = (game.handbrake || 0) + ((Math.abs(p.v) < 0.3 ? 1 : 0) - (game.handbrake || 0)) * 0.12;
+
+  // handbrake: a grip rising from between the seats when it's on, dropping out of view when it's off
+  g.save();
+  g.translate(x - 150, 95 + (1 - game.handbrake) * 45);
+  g.rotate(0.95);
+  g.fillStyle = shade('#1a1d1f', k);
+  g.beginPath();
+  g.roundRect(-14, -125, 28, 130, 13);
+  g.fill();
+  g.fillStyle = shade('#2f3538', k);
+  g.beginPath();
+  g.roundRect(-8, -119, 8, 110, 4);
+  g.fill();
+  circle(g, 0, -122, 7, shade('#b8bdbf', k), shade('#5c6264', k), 2);
+  g.restore();
+
+  // gear lever at the bottom edge of the view: top of the leather gaiter, chrome collar and a round knob
+  g.fillStyle = shade('#151819', k);
+  g.beginPath();
+  g.moveTo(x - 70, 60);
+  g.quadraticCurveTo(x - 34, 26, x - 18, 4);
+  g.lineTo(x + 18, 4);
+  g.quadraticCurveTo(x + 34, 26, x + 70, 60);
+  g.fill();
+  line(g, x - 24, 14, x + 24, 14, shade('#272c2e', k), 3);
+  g.save();
+  g.translate(x, 6);
+  g.rotate(game.gearLean);
+  circle(g, 0, 0, 9, shade('#8d9395', k), null);
+  line(g, 0, 0, 0, -16, shade('#9aa0a2', k), 8);
+  const knob = g.createRadialGradient(-7, -42, 3, 0, -34, 22);
+  knob.addColorStop(0, shade('#5d6366', k));
+  knob.addColorStop(1, shade('#0d0f10', k));
+  circle(g, 0, -34, 20, knob, shade('#050607', k), 2);
+  g.lineWidth = 1.5;
+  g.strokeStyle = shade('#c9cdce', k);
+  g.beginPath();
+  for (const dx of [-8, 0, 8]) {
+    g.moveTo(dx, -41);
+    g.lineTo(dx, -28);
+  }
+  g.moveTo(-8, -34.5);
+  g.lineTo(8, -34.5);
+  g.stroke();
+  g.restore();
+}
+
 function cockpit(g, w, h, game) {
   const sim = game.sim;
   const p = sim.player;
   const mph = Math.abs(p.v) * MPH;
-  const scale = Math.min(h / 740, w / 1160);
+  // an upright phone has room for the wheel only if the sides of the dash are cropped
+  const portrait = h > w;
+  const scale = portrait ? Math.min(h / 740, w / 640) : Math.min(h / 740, w / 1160);
+  const base = h - (portrait ? game.touchH || 0 : 0); // sit above the touch buttons, which then rest on the dash
   const left = (-w * game.driverX) / scale;
   const right = left + w / scale;
   const car = sim.vehicle.id !== 'tractor';
@@ -414,11 +502,11 @@ function cockpit(g, w, h, game) {
   const centre = car ? Math.max(left + 165, -403) : 0;
   g.save();
   // the dashboard sinks under braking and rises and falls with the driver's head
-  g.translate(w * game.driverX, h + Math.min(5, p.longAcc) * scale * 0.8 - (game.headBob || 0) * 600 * scale);
+  g.translate(w * game.driverX, base + Math.min(5, p.longAcc) * scale * 0.8 - (game.headBob || 0) * 600 * scale);
   g.scale(scale, scale);
   if (car) windscreen(g, left, right, -h / scale - 24, centre, game.colour);
   const ox = w * game.driverX,
-    oy = h + Math.min(5, p.longAcc) * scale * 0.8 - (game.headBob || 0) * 600 * scale;
+    oy = base + Math.min(5, p.longAcc) * scale * 0.8 - (game.headBob || 0) * 600 * scale;
   const toScreen = Object.assign((x, y) => ({ x: ox + x * scale, y: oy + y * scale }), { scale });
   if (car) wipers(g, left, right, game, toScreen);
   const panel = g.createLinearGradient(0, -173, 0, -10);
@@ -427,10 +515,10 @@ function cockpit(g, w, h, game) {
   panel.addColorStop(1, '#0a0f10');
   g.fillStyle = panel;
   g.beginPath();
-  g.moveTo(left, 10);
+  g.moveTo(left, 10 + (h - base) / scale);
   g.lineTo(left, -124);
   g.quadraticCurveTo(centre, -178, right, -124);
-  g.lineTo(right, 10);
+  g.lineTo(right, 10 + (h - base) / scale);
   g.fill();
   if (dusk) {
     g.fillStyle = 'rgba(6,8,18,0.5)';
@@ -468,16 +556,16 @@ function cockpit(g, w, h, game) {
     g.roundRect(centre - 130, -57, 260, 60, 8);
     g.fill();
     for (const dir of [-1, 1]) {
-      const x = centre + dir * 100;
+      const x = centre + dir * 100 - (dir < 0 ? 8 : 0);
       circle(g, x, -26, 18, '#262d30', '#707572', 3);
       line(g, x, -41, x, -33, '#efcf8e', 2);
     }
     g.fillStyle = '#182824';
-    g.fillRect(centre - 66, -43, 132, 34);
+    g.fillRect(centre - 86, -43, 112, 34); // left of centre, clear of the gear knob
     g.fillStyle = '#ffc879';
     g.font = 'bold 18px monospace';
     g.textAlign = 'center';
-    g.fillText(Math.floor(sim.time / 60) + ':' + String(Math.floor(sim.time % 60)).padStart(2, '0'), centre, -20);
+    g.fillText(Math.floor(sim.time / 60) + ':' + String(Math.floor(sim.time % 60)).padStart(2, '0'), centre - 30, -20);
   } else vent(g, -319, -124, 110);
   vent(g, Math.min(360, right - 60), -124, 96);
   g.fillStyle = '#14191a';
@@ -498,6 +586,18 @@ function cockpit(g, w, h, game) {
   g.fillStyle = '#ffcf70';
   g.font = 'bold 18px monospace';
   g.fillText(p.v < -0.2 ? 'R' : p.v > 0.2 ? 'D' : 'N', 0, -118);
+  if (car) gearAndBrake(g, centre + 62, game, p);
+  if ((game.handbrake || 0) > 0.5) {
+    // handbrake warning lamp between the dials
+    g.save();
+    g.shadowColor = '#ff3b2f';
+    g.shadowBlur = 10;
+    circle(g, 0, -92, 9, null, '#ff4a3a', 2.5);
+    g.fillStyle = '#ff4a3a';
+    g.font = 'bold 12px sans-serif';
+    g.fillText('!', 0, -88);
+    g.restore();
+  }
   g.save();
   g.translate(0, WHEEL_Y);
   g.rotate(-p.steer * 3.6);
@@ -523,6 +623,7 @@ function cockpit(g, w, h, game) {
 export function instruments(cv, game) {
   const cab = game.camIndex === 1 && !game.arrived && !game.attract;
   cv.hidden = !cab;
+  cv.parentElement.classList.toggle('cab', cab); // lets the HUD panels move off the dashboard
   if (!cab) return;
   const w = innerWidth,
     h = innerHeight,
@@ -530,6 +631,7 @@ export function instruments(cv, game) {
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
     cv.width = Math.round(w * dpr);
     cv.height = Math.round(h * dpr);
+    game.touchH = document.getElementById('touch')?.offsetHeight || 0; // measured on resize only, not every frame
   }
   const g = cv.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);

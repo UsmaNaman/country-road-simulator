@@ -215,7 +215,7 @@ export class Game {
     // In the driver's seat the wheel and the straight-ahead line sit right of centre, as in a right-hand-drive car;
     // the projection shifts with them so steering still aims along the car's heading. The tractor has a central seat.
     const rhd = !this.attract && !this.arrived && CAMS[this.camIndex] === 'cab' && this.sim.vehicle.id !== 'tractor';
-    this.driverX = rhd ? 0.5 + Math.min(0.13, (h / w) * 0.2) : 0.5;
+    this.driverX = rhd && w > h ? 0.5 + Math.min(0.13, (h / w) * 0.2) : 0.5; // an upright phone keeps the wheel centred
     if (rhd) this.camera.setViewOffset(w, h, (0.5 - this.driverX) * w, 0, w, h);
     else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();

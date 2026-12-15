@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "nested-cards",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-15T18:32:07.793Z",
+        "reason": "Claude's judgement: the lane and vehicle tiles inside the menu panel are selectable option buttons in a picker, not decorative nested cards; the one real case (results feedback box) was flattened"
+      }
+    ]
+  }
+}

@@ -109,11 +109,20 @@ hud.hintsOn = state.hints;
 
 // ---------- menu ----------
 const DIFFICULTY = { england: 3, wales: 2, scotland: 2 };
+// Side views for the menu cards, rounded to match the cars on the road. The shoulder highlight keeps a black car readable on a dark card.
 const VEHICLE_SVG = {
-  hatch: '<path d="M8 33 L12 22 L24 15 L42 15 L52 23 L60 25 L60 33 Z"/><path d="M26 18 L40 18 L47 23 L22 23 Z" fill="#cfe3ef"/><circle cx="19" cy="34" r="5.5" fill="#222"/><circle cx="50" cy="34" r="5.5" fill="#222"/>',
-  estate: '<path d="M4 33 L8 22 L20 15 L58 15 L60 24 L62 25 L62 33 Z"/><path d="M22 18 L56 18 L57 23 L18 23 Z" fill="#cfe3ef"/><circle cx="16" cy="34" r="5.5" fill="#222"/><circle cx="51" cy="34" r="5.5" fill="#222"/>',
-  suv: '<path d="M4 33 L6 18 L18 11 L54 11 L59 19 L62 21 L62 33 Z"/><path d="M20 14 L52 14 L56 19 L16 19 Z" fill="#cfe3ef"/><circle cx="16" cy="34" r="6.5" fill="#222"/><circle cx="51" cy="34" r="6.5" fill="#222"/>',
-  tractor: '<rect x="10" y="6" width="18" height="20" rx="2" fill="#cfe3ef" stroke="currentColor" stroke-width="3"/><path d="M26 17 L56 17 L58 28 L26 28 Z"/><rect x="47" y="8" width="3" height="10" fill="#555"/><circle cx="19" cy="31" r="10" fill="#222"/><circle cx="19" cy="31" r="4" fill="#bbb"/><circle cx="52" cy="34" r="5.5" fill="#222"/>',
+  hatch:
+    '<path d="M6 32Q6 25 12 24L20 22Q26 14 34 14H42Q48 14 52 22L57 24Q61 25 61 30V32Q61 34 59 34H8Q6 34 6 32Z"/><path d="M23 22Q28 16.5 34 16.5H41Q45.5 16.5 49 22Z" fill="#cfe3ef"/><rect x="36" y="16" width="2.2" height="6.5" fill="currentColor"/>' +
+    '<path d="M11 25.5 H57" stroke="#fff" stroke-opacity=".3" stroke-width="1.2"/><rect x="58" y="26" width="2.5" height="2.5" rx="1" fill="#ffe9a8"/><rect x="6.5" y="26" width="2" height="2.5" rx="1" fill="#d8443c"/><circle cx="17" cy="34" r="6" fill="#1d1d1d"/><circle cx="17" cy="34" r="2.5" fill="#b9bec2"/><circle cx="50" cy="34" r="6" fill="#1d1d1d"/><circle cx="50" cy="34" r="2.5" fill="#b9bec2"/>',
+  estate:
+    '<path d="M4 32Q4 25 9 24L13 16Q14 14 17 14H44Q49 14 52 21L58 23.5Q62 24.5 62 29V32Q62 34 60 34H6Q4 34 4 32Z"/><path d="M15.5 21.5L17.6 16.5H43Q47 16.5 49.5 21.5Z" fill="#cfe3ef"/><rect x="27" y="16" width="2.2" height="6" fill="currentColor"/><rect x="38" y="16" width="2.2" height="6" fill="currentColor"/>' +
+    '<path d="M8 25.5 H58" stroke="#fff" stroke-opacity=".3" stroke-width="1.2"/><rect x="59" y="25.5" width="2.5" height="2.5" rx="1" fill="#ffe9a8"/><rect x="4.5" y="25.5" width="2" height="2.5" rx="1" fill="#d8443c"/><circle cx="16" cy="34" r="6" fill="#1d1d1d"/><circle cx="16" cy="34" r="2.5" fill="#b9bec2"/><circle cx="51" cy="34" r="6" fill="#1d1d1d"/><circle cx="51" cy="34" r="2.5" fill="#b9bec2"/>',
+  suv:
+    '<path d="M4 32V22Q4 19 7 18L11 12Q12 10 15 10H46Q50 10 53 16L59 18Q62 19 62 23V32Q62 34 60 34H6Q4 34 4 32Z"/><path d="M13 17L15.5 12.5H45Q48 12.5 50 17Z" fill="#cfe3ef"/><rect x="27" y="12" width="2.2" height="5.5" fill="currentColor"/><rect x="38" y="12" width="2.2" height="5.5" fill="currentColor"/>' +
+    '<path d="M7 21.5 H59" stroke="#fff" stroke-opacity=".3" stroke-width="1.2"/><rect x="59" y="22" width="2.5" height="2.5" rx="1" fill="#ffe9a8"/><rect x="4.5" y="22" width="2" height="2.5" rx="1" fill="#d8443c"/><circle cx="16" cy="34" r="7" fill="#1d1d1d"/><circle cx="16" cy="34" r="2.9" fill="#b9bec2"/><circle cx="50" cy="34" r="7" fill="#1d1d1d"/><circle cx="50" cy="34" r="2.9" fill="#b9bec2"/>',
+  tractor:
+    '<rect x="10" y="6" width="18" height="20" rx="3" fill="#cfe3ef" stroke="currentColor" stroke-width="3"/><rect x="7" y="3" width="24" height="4" rx="2"/><path d="M27 16H52Q57 16 58 21V28H27Z"/><rect x="55.5" y="19" width="2" height="7" rx="1" fill="#333"/><rect x="46" y="6" width="3" height="11" rx="1" fill="#555"/>' +
+    '<circle cx="19" cy="31" r="10" fill="#1d1d1d"/><circle cx="19" cy="31" r="4.5" fill="#b9bec2"/><circle cx="52" cy="34" r="6" fill="#1d1d1d"/><circle cx="52" cy="34" r="2.5" fill="#b9bec2"/>',
 };
 
 function bestFor(region, vehicle) {

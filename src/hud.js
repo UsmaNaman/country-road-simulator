@@ -79,7 +79,7 @@ export class HUD {
     this.set('speed', this.el.speed, String(mph));
     this.set('gear', this.el.gear, p.v < -0.2 ? 'R' : Math.abs(p.v) < 0.2 ? 'N' : 'D');
     const adv = Math.round((sim.advisory * MPH) / 5) * 5;
-    this.set('adv', this.el.advisory, `Sensible: ${adv} mph`);
+    this.set('adv', this.el.advisory, String(adv));
     const over = Math.abs(p.v) > sim.advisory * 1.12 + 1.5;
     if (this.last.over !== over) {
       this.last.over = over;
