@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { Sim, autopilot } from './sim.js';
 import { buildWorld } from './world.js';
-import { makeModel, makeCar, makeTractor, setDusk } from './models.js';
-import { emojiTexture, blobTexture } from './textures.js';
-import { clamp, lerp } from './rng.js';
+import { makeModel, makeCar, makeTractor, setDusk, setRain } from './models.js';
+import { emojiTexture, blobTexture, puffTexture } from './textures.js';
+import { clamp, lerp, smoothstep } from './rng.js';
 
 const STEP = 1 / 60;
 const CAMS = ['chase', 'cab', 'high'];
@@ -26,7 +26,7 @@ class Particles {
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
     this.geo = g;
-    this.points = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.22, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false }));
+    this.points = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.3, map: puffTexture(), vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false }));
     this.points.frustumCulled = false;
     scene.add(this.points);
     this.c = new THREE.Color();
@@ -79,18 +79,47 @@ function addBlob(m, len, wid) {
   m.add(b);
 }
 
+// What the glossy paint, glass and water reflect: this region's sky gradient over its ground colour,
+// with a bright sun spot, blurred once into an environment map (no image file to download).
+function skyEnvironment(renderer, S) {
+  const env = new THREE.Scene();
+  const g = new THREE.SphereGeometry(1, 32, 16);
+  const top = new THREE.Color(S.top), bottom = new THREE.Color(S.bottom), ground = new THREE.Color(S.hemiGround);
+  const p = g.attributes.position, c = new THREE.Color(), cols = [];
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    if (y >= 0) c.copy(bottom).lerp(top, Math.sqrt(y));
+    else c.copy(ground);
+    cols.push(c.r * 0.25, c.g * 0.25, c.b * 0.25); // dimmed: the hemisphere light already supplies the sky's fill
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  const skyM = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide });
+  const sunG = new THREE.SphereGeometry(0.1, 12, 8);
+  const sunM = new THREE.MeshBasicMaterial({ color: new THREE.Color(S.sun).multiplyScalar(8) });
+  const sun = new THREE.Mesh(sunG, sunM);
+  sun.position.set(...S.sunDir).normalize().multiplyScalar(0.85);
+  env.add(new THREE.Mesh(g, skyM), sun);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const rt = pmrem.fromScene(env, 0.03);
+  pmrem.dispose();
+  for (const d of [g, skyM, sunG, sunM]) d.dispose();
+  return rt;
+}
+
 export class Game {
   constructor({ renderer, regionId, vehicleId, colour, audio = null, hud = null, attract = false, autopilot: auto = false, seed, onOver, forceEncounter = null, dusk = false }) {
     this.renderer = renderer;
     this.audio = audio;
     this.hud = hud;
     this.attract = attract;
+    this.arrived = false;
     this.auto = auto || attract;
     this.onOver = onOver;
     this.sim = new Sim({ regionId, vehicleId, seed, forceEncounter });
     const base = this.sim.region;
-    this.region = dusk ? { ...base, sky: { ...base.sky, ...base.dusk } } : base;
+    this.region = dusk ? { ...base, sky: { ...base.sky, ...base.dusk }, atDusk: true } : base;
     setDusk(dusk);
+    setRain(this.region.weather === 'drizzle');
     this.blobs = !renderer.shadowMap.enabled;
     this.road = this.sim.road;
     this.time = 0;
@@ -104,6 +133,8 @@ export class Game {
     const scene = (this.scene = new THREE.Scene());
     scene.fog = new THREE.Fog(S.fog, S.fogNear, S.fogFar);
     scene.background = new THREE.Color(S.fog);
+    this.envRT = skyEnvironment(renderer, S);
+    scene.environment = this.envRT.texture;
     this.hemi = new THREE.HemisphereLight(S.hemiSky, S.hemiGround, S.hemiI);
     scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(S.sun, S.sunI);
@@ -126,6 +157,8 @@ export class Game {
     const v = this.sim.vehicle;
     this.playerMesh = v.model === 'tractor' ? makeTractor(colour || v.colors[0]) : makeCar(v.model, colour || v.colors[0]);
     this.playerMesh.rotation.order = 'YXZ';
+    // for the dashboard drawn over the cab view (instruments.js); driverX is set in resize()
+    this.colour = colour || v.colors[0];
     if (this.blobs) addBlob(this.playerMesh, this.player.len, this.player.wid);
     if (dusk) {
       // dipped headlights: one beam from the front of the car, no shadows (cheap)
@@ -155,6 +188,13 @@ export class Game {
     this.mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: mtex }));
     this.mirrorGlass.position.z = 0.1;
     this.hudScene.add(this.mirrorFrame, this.mirrorGlass);
+    // the driver's door mirror: the right-hand part of the same rear view, framed by the dashboard canvas
+    const doorGeo = new THREE.PlaneGeometry(1, 1);
+    const uv = doorGeo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setX(i, 0.65 + 0.35 * uv.getX(i));
+    this.doorGlass = new THREE.Mesh(doorGeo, new THREE.MeshBasicMaterial({ map: mtex }));
+    this.doorGlass.visible = false;
+    this.hudScene.add(this.doorGlass);
 
     this.sim.on((t, p) => this.onEvent(t, p));
     this.resize();
@@ -172,6 +212,12 @@ export class Game {
     const h = r.domElement.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.fov = w < h ? 75 : 60;
+    // In the driver's seat the wheel and the straight-ahead line sit right of centre, as in a right-hand-drive car;
+    // the projection shifts with them so steering still aims along the car's heading. The tractor has a central seat.
+    const rhd = !this.attract && !this.arrived && CAMS[this.camIndex] === 'cab' && this.sim.vehicle.id !== 'tractor';
+    this.driverX = rhd ? 0.5 + Math.min(0.13, (h / w) * 0.2) : 0.5;
+    if (rhd) this.camera.setViewOffset(w, h, (0.5 - this.driverX) * w, 0, w, h);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     this.hudCam.left = 0;
     this.hudCam.right = w;
@@ -188,6 +234,12 @@ export class Game {
     this.mirrorGlass.scale.set(mw, mh, 1);
     this.mirrorGlass.position.set(w / 2, h - top - mh / 2, 0.1);
     this.mirrorRect = { w: mw, h: mh, top };
+    const dw = Math.min(170, w * 0.14),
+      dh = dw / 1.4;
+    this.doorMirrorRect = { x: w - dw - 22, y: h * 0.62 - dh / 2, w: dw, h: dh }; // low, by the window sill
+    this.doorGlass.scale.set(dw, dh, 1);
+    this.doorGlass.position.set(w - dw / 2 - 22, h * 0.38, 0.1); // HUD y runs upwards
+    this.doorGlass.visible = rhd; // only from the driver's seat of a car
   }
 
   // ------------------------------------------------------------------
@@ -278,6 +330,14 @@ export class Game {
         au?.chime(false);
         break;
       case 'finish':
+        // the arrival: the car rolls to a stop, the camera swings round to the pub, the locals wave
+        this.arrived = true;
+        this.arriveT = 0;
+        this.arriveDecel = Math.max(4, (this.player.v * this.player.v) / 20); // stop within about 10 m
+        this.world.village.arrived = true;
+        this.resize(); // the arrival shot is a normal, centred view
+        this.onOver?.(type, p, this.sim);
+        break;
       case 'fail':
         this.onOver?.(type, p, this.sim);
         break;
@@ -365,6 +425,7 @@ export class Game {
 
   cycleCamera() {
     this.camIndex = (this.camIndex + 1) % CAMS.length;
+    this.resize(); // the driver's view is offset to the right-hand seat
     this.snapCamera();
     return CAMS[this.camIndex];
   }
@@ -393,6 +454,14 @@ export class Game {
       const rz = fx;
       const seatY = v.id === 'tractor' ? 2.55 : v.height * 0.82;
       pos.set(pw.x + rx * v.width * 0.22 + fx * (v.id === 'tractor' ? -0.6 : 0.05), pw.y + seatY, pw.z + rz * v.width * 0.22 + fz * (v.id === 'tractor' ? -0.6 : 0.05));
+      // the driver's head: thrown out of bends and jogged by the road surface, more so at speed
+      const sp = Math.min(1, Math.abs(p.v) / 15); // full effect from about 35 mph
+      const bump = (Math.sin(p.s * 1.1) + Math.sin(p.s * 1.9 + 1.3) + 0.5 * Math.sin(p.s * 4.3)) / 2.5;
+      this.headBob = snap ? 0 : lerp(this.headBob || 0, bump * 0.05 * sp, 1 - Math.exp(-dt * 10));
+      this.headLean = snap ? 0 : lerp(this.headLean || 0, clamp(p.latAcc * 0.012, -0.09, 0.09), 1 - Math.exp(-dt * 4));
+      pos.x += rx * this.headLean;
+      pos.z += rz * this.headLean;
+      pos.y += this.headBob;
       look.set(pos.x + fx * 20, pos.y - 1.2, pos.z + fz * 20);
       this.cam.pos.copy(pos);
       this.cam.look.copy(look);
@@ -417,6 +486,17 @@ export class Game {
       this.cam.pos.lerp(pos, snap ? 1 : k);
       this.cam.look.lerp(look, snap ? 1 : 1 - Math.exp(-dt * 8));
     }
+    if (this.arrived) {
+      // swing round the right of the car (away from the pub) to end ahead of it, looking back at car and pub
+      this.arriveT += dt;
+      const e = smoothstep(0, 3, this.arriveT);
+      const phi = e * 2.9; // 0: behind the car, 2.9: ahead and a little to the right
+      const r = lerp(5 + v.length * 0.5, 9.3, e);
+      const at = road.toWorld(p.s - r * Math.cos(phi), p.d - r * Math.sin(phi));
+      const aim = road.toWorld(p.s + 2 * e, p.d + 4 * e);
+      this.cam.pos.set(at.x, Math.max(at.y, pw.y) + lerp(v.height + 1.55, 2.4, e), at.z);
+      this.cam.look.set(aim.x, aim.y + lerp(v.height * 0.55, 1.6, e), aim.z);
+    }
     this.camera.position.copy(this.cam.pos);
     if (this.shake > 0.01) {
       const s = this.shake * 0.08;
@@ -425,6 +505,14 @@ export class Game {
       this.camera.position.z += (Math.random() - 0.5) * s;
     }
     this.camera.lookAt(this.cam.look);
+    if (mode === 'cab' && !this.arrived) this.camera.rotateZ(clamp(-p.latAcc * 0.003, -0.025, 0.025)); // head tilts into the lean
+    if (mode === 'chase') {
+      // a gentle roll: leans out of bends and sways a touch at speed
+      const sp = Math.min(1, Math.abs(p.v) / v.maxSpeed);
+      const roll = snap ? 0 : clamp(-p.latAcc * 0.004, -0.03, 0.03) + Math.sin(this.time * 1.7) * 0.004 * sp;
+      this.camRoll = lerp(this.camRoll || 0, roll, snap ? 1 : 1 - Math.exp(-dt * 3));
+      this.camera.rotateZ(this.camRoll);
+    }
 
     // the sun's shadow box follows the player
     this.sun.position.set(pw.x + this.sunDir.x * 150, pw.y + this.sunDir.y * 150, pw.z + this.sunDir.z * 150);
@@ -462,22 +550,46 @@ export class Game {
         if (sim.over) break;
       }
     }
+    if (this.arrived && this.player.v > 0) {
+      // the run is scored; just let the car roll gently to a stop instead of freezing
+      const p = this.player;
+      p.v = Math.max(0, p.v - this.arriveDecel * dt);
+      p.s = Math.min(p.s + p.v * dt, this.road.length - 8);
+    }
     this.syncAll(dt);
     this.shake = Math.max(0, this.shake - dt * 2.5);
     this.updateCamera(dt);
-    this.world.update(dt, this.camera);
+    this.world.update(dt, this.camera, this.player.s);
     // a poorly car starts to smoke
     if (sim.health < 35 && Math.random() < dt * (40 - sim.health) * 0.15) {
       const w = this.road.toWorld(this.player.s + this.player.len * 0.35, this.player.d);
       w.y += 1;
       this.particles.emit(w, 1, sim.health < 15 ? '#333333' : '#9a9a9a', { spread: 0.3, up: 0.8, life: 2.2, gravity: -0.6, size: 0.4 });
     }
+    // spray off the back wheels on wet routes, a little dust on dry ones, once there's some speed
+    const spd = Math.abs(this.player.v);
+    if (spd > 5) {
+      const wet = this.region.weather !== 'sunny';
+      this.sprayAcc = (this.sprayAcc || 0) + dt * (spd - 5) * (wet ? 3 : 0.5);
+      while (this.sprayAcc >= 1) {
+        this.sprayAcc -= 1;
+        const side = Math.random() < 0.5 ? 1 : -1;
+        const w = this.road.toWorld(this.player.s - Math.sign(this.player.v) * this.player.len * 0.45, this.player.d + side * this.player.wid * 0.4);
+        this.particles.emit(w, 1, wet ? '#c9d3d8' : '#b8ad92', { spread: 0.5, up: wet ? 1.2 : 0.5, life: wet ? 0.6 : 1.0, gravity: wet ? 6 : -0.2, size: 0.3 });
+      }
+    }
     this.particles.update(dt);
     if (this.audio && !this.attract) {
       const p = this.player;
       this.audio.engine(Math.abs(p.v) / sim.vehicle.maxSpeed, (input?.throttle || 0) + (input?.brake && p.v < 0.2 ? input.brake : 0), sim.vehicle.id, sim.over);
       this.audio.scrape(sim.over ? 0 : sim.scrapeLevel, sim.scrapeType);
-      this.audio.ambience(dt, this.region.id, this.sim.entities.some((e) => e.kind === 'sheep' && Math.abs(e.s - p.s) < 40));
+      const near = { sheep: Infinity, cow: Infinity, horse: Infinity, inCab: CAMS[this.camIndex] === 'cab' };
+      for (const e of this.sim.entities) {
+        const k = e.kind === 'npc' && e.type === 'horse' ? 'horse' : e.kind;
+        if (k in near) near[k] = Math.min(near[k], Math.abs(e.s - p.s));
+      }
+      this.audio.ambience(dt, this.region.id, near);
+      for (const k of this.world.critterEvents.splice(0)) this.audio.critter(k);
     }
     if (this.hud && !this.attract) this.hud.update(sim, this);
   }
@@ -493,7 +605,7 @@ export class Game {
       r.setRenderTarget(null);
       this.playerMesh.visible = true;
     }
-    this.playerMesh.visible = CAMS[this.camIndex] !== 'cab' || this.attract;
+    this.playerMesh.visible = CAMS[this.camIndex] !== 'cab' || this.attract || this.arrived;
     r.autoClear = true;
     r.render(this.scene, this.camera);
     if (this.mirrorOn && !this.attract && CAMS[this.camIndex] !== 'high') {
@@ -510,6 +622,7 @@ export class Game {
       if (o.geometry) o.geometry.dispose();
     });
     this.mirrorRT.dispose();
+    this.envRT.dispose();
     this.renderer.renderLists.dispose();
   }
 }

@@ -135,7 +135,7 @@ export function hedgeTexture(flowers = 'hawthorn') {
     for (let i = 0; i < 2600; i++) {
       const y = rng.range(-6, bankTop + 6);
       const shade = rng.range(0, 1);
-      g.fillStyle = hsl(rng.range(85, 120), rng.range(30, 55), 16 + shade * 24, 0.9);
+      g.fillStyle = flowers === 'devon' ? hsl(rng.range(74, 109), rng.range(26, 46), 19 + shade * 14, 0.83) : hsl(rng.range(85, 120), rng.range(30, 55), 16 + shade * 24, 0.9);
       g.beginPath();
       g.ellipse(rng.range(0, W), y, rng.range(2, 6), rng.range(1.5, 4), rng.range(0, Math.PI), 0, Math.PI * 2);
       g.fill();
@@ -220,20 +220,34 @@ export function cowHideTexture(seed = 1) {
   });
 }
 
-export function cloudTexture() {
-  return cached('cloud', () => {
+// variants 0-2: puffy clouds with a grey underside; 3: a long thin wisp
+export function cloudTexture(variant = 0) {
+  return cached('cloud' + variant, () => {
     const S = 256;
     const [c, g] = makeCanvas(S, S / 2);
-    const rng = new RNG(9);
-    for (let i = 0; i < 26; i++) {
+    const rng = new RNG(9 + variant * 17);
+    const wisp = variant === 3;
+    for (let i = 0; i < (wisp ? 40 : 26); i++) {
       const x = rng.range(50, S - 50);
       const y = rng.range(40, S / 2 - 30);
-      const r = rng.range(18, 42);
-      const grd = g.createRadialGradient(x, y, 0, x, y, r);
-      grd.addColorStop(0, 'rgba(255,255,255,0.85)');
+      const r = wisp ? rng.range(10, 22) : rng.range(18, 42);
+      const yy = wisp ? S / 4 + rng.range(-8, 8) : y;
+      const xx = wisp ? rng.range(20, S - 20) : x;
+      const grd = g.createRadialGradient(xx, yy, 0, xx, yy, r);
+      grd.addColorStop(0, wisp ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.85)');
       grd.addColorStop(1, 'rgba(255,255,255,0)');
       g.fillStyle = grd;
-      g.fillRect(x - r, y - r, r * 2, r * 2);
+      g.fillRect(xx - r, yy - r, r * 2, r * 2);
+    }
+    if (!wisp) {
+      // shade the underside so clouds look lit from above
+      g.globalCompositeOperation = 'source-atop';
+      const sh = g.createLinearGradient(0, 30, 0, S / 2);
+      sh.addColorStop(0, 'rgba(150,160,178,0)');
+      sh.addColorStop(1, 'rgba(150,160,178,0.75)');
+      g.fillStyle = sh;
+      g.fillRect(0, 0, S, S / 2);
+      g.globalCompositeOperation = 'source-over';
     }
     return toTexture(c, { repeat: false });
   });
@@ -505,5 +519,39 @@ export function windowTexture() {
     g.fillRect(30, 12, 4, 40);
     g.fillRect(14, 30, 36, 4);
     return toTexture(c, { repeat: true });
+  });
+}
+
+// soft white puff for chimney smoke
+export function puffTexture() {
+  return cached('puff', () => {
+    const [c, g] = makeCanvas(64, 64);
+    const grd = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grd.addColorStop(0, 'rgba(255,255,255,0.9)');
+    grd.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 64, 64);
+    return toTexture(c, { repeat: false });
+  });
+}
+
+// the painted face of an old milestone: where to, and how far
+export function milestoneTexture(name, miles) {
+  return cached('mile' + name + miles, () => {
+    const [c, g] = makeCanvas(128, 160);
+    g.fillStyle = '#ece8de';
+    g.fillRect(0, 0, 128, 160);
+    g.fillStyle = '#1c1c1c';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = '700 22px Georgia, serif';
+    g.fillText('TO', 64, 34);
+    const words = name.toUpperCase().split(' ');
+    const lines = words.length > 1 ? [words.slice(0, -1).join(' '), words[words.length - 1]] : words;
+    g.font = '700 19px Georgia, serif';
+    lines.forEach((l, k) => g.fillText(l, 64, 64 + k * 22, 116));
+    g.font = '700 40px Georgia, serif';
+    g.fillText(String(miles), 64, 126);
+    return toTexture(c, { repeat: false });
   });
 }

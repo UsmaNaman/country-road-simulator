@@ -128,23 +128,72 @@ export class AudioSys {
     this.scrapeStone.g.gain.setTargetAtTime(stone ? level * 0.5 : 0, t, 0.05);
   }
 
-  ambience(dt, region, sheepNear) {
+  // near: distances (m) to the closest sheep, cow and horse; inCab: driver's-eye view
+  ambience(dt, region, { sheep = Infinity, cow = Infinity, horse = Infinity, inCab = false } = {}) {
     if (!this.ctx) return;
     const t = this.t;
-    this.windLoop.g.gain.setTargetAtTime(region === 'scotland' ? 0.12 : region === 'wales' ? 0.08 : 0.04, t, 0.5);
-    this.rainLoop.g.gain.setTargetAtTime(region === 'wales' ? 0.05 : 0, t, 0.5);
+    // wind comes in gusts: a slow wander between calm and blustery
+    this.gust = (this.gust ?? 0.5) + (Math.random() - 0.5) * dt * 0.8;
+    this.gust = Math.min(1, Math.max(0, this.gust + (0.5 - this.gust) * dt * 0.05));
+    const windBase = region === 'scotland' ? 0.12 : region === 'wales' ? 0.08 : 0.04;
+    this.windLoop.g.gain.setTargetAtTime(windBase * (0.5 + this.gust), t, 0.4);
+    this.windLoop.f.frequency.setTargetAtTime(260 + this.gust * 520, t, 0.4);
+    // rain: louder hiss and drops drumming on the roof from inside the car
+    const wet = region === 'wales';
+    this.rainLoop.g.gain.setTargetAtTime(wet ? (inCab ? 0.075 : 0.05) : 0, t, 0.5);
+    if (wet) {
+      this.dropT = (this.dropT ?? 0) - dt;
+      while (this.dropT < 0) {
+        this.dropT += (inCab ? 0.03 : 0.1) * (0.3 + Math.random() * 1.4);
+        this.noise(0.018, inCab ? 0.05 : 0.015, 'bandpass', 2500 + Math.random() * 3500, 3, Math.random() * 0.02);
+      }
+    }
     this.birdT -= dt;
     if (this.birdT < 0) {
       this.birdT = region === 'england' ? 0.6 + Math.random() * 2.5 : 3 + Math.random() * 6;
       if (region === 'scotland') this.curlew();
+      else if (Math.random() < 0.4) this.song();
       else this.chirp();
     }
-    if (sheepNear) {
-      this.callT -= dt;
-      if (this.callT < 0) {
-        this.callT = 2 + Math.random() * 4;
-        this.baa(0.4);
+    // animals call more, and louder, the closer you get
+    this.callT -= dt;
+    if (this.callT < 0) {
+      const near = Math.min(sheep, cow, horse);
+      this.callT = 1.5 + Math.random() * 3.5;
+      if (near < 45) {
+        const vol = 1 - near / 45;
+        if (near === sheep) this.baa(0.2 + 0.6 * vol);
+        else if (near === cow) this.moo(0.2 + 0.6 * vol);
+        else this.neigh(0.2 + 0.5 * vol);
       }
+    }
+  }
+
+  // a blackbird-ish phrase: a few fluting notes, then a twiddle
+  song() {
+    const base = 1500 + Math.random() * 700;
+    const n = 4 + Math.floor(Math.random() * 4);
+    let d = 0;
+    for (let i = 0; i < n; i++) {
+      const f = base * (1 + Math.floor(Math.random() * 5) * 0.12);
+      const len = i < n - 2 ? 0.12 + Math.random() * 0.1 : 0.05;
+      this.tone('sine', f, len, 0.022, { attack: 0.02, glideTo: f * (0.92 + Math.random() * 0.2), vibrato: 25, vibRate: 30, delay: d });
+      d += len + 0.03;
+    }
+  }
+
+  // wildlife disturbed by the car
+  critter(kind) {
+    if (!this.ctx) return;
+    if (kind === 'bird' || kind === 'crow' || kind === 'pheasant') {
+      // a flurry of wingbeats
+      for (let i = 0; i < 6; i++) this.noise(0.04, kind === 'bird' ? 0.025 : 0.04, 'bandpass', kind === 'bird' ? 1800 : 900, 1.2, i * 0.06);
+    }
+    if (kind === 'crow') {
+      for (let i = 0; i < 2; i++) this.tone('sawtooth', 620, 0.22, 0.03, { attack: 0.01, filter: ['bandpass', 1100, 4], glideTo: 470, delay: 0.15 + i * 0.32 });
+    } else if (kind === 'pheasant') {
+      // the cock's harsh double "kok-kok"
+      for (let i = 0; i < 2; i++) this.tone('square', 900, 0.12, 0.03, { attack: 0.005, filter: ['bandpass', 1400, 5], glideTo: 700, delay: i * 0.18 });
     }
   }
 

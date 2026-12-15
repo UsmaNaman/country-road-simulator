@@ -264,7 +264,7 @@ function startGame({ sameSeed = false } = {}) {
       autopilot: params.get('auto') === '1',
       forceEncounter: params.get('enc'),
       dusk: state.dusk,
-      onOver: (type, summary, sim) => setTimeout(() => showResults(type, summary, sim), type === 'fail' ? 1800 : 1200),
+      onOver: (type, summary, sim) => setTimeout(() => showResults(type, summary, sim), type === 'fail' ? 1800 : 3400),
     });
     state.game.mirrorOn = state.mirror;
     hud.reset(state.game.sim);

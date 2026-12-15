@@ -9,11 +9,20 @@ export function mat(color, extra = {}) {
   if (!mats.has(key)) mats.set(key, new THREE.MeshLambertMaterial({ color, ...extra }));
   return mats.get(key);
 }
-const GLASS = new THREE.MeshPhongMaterial({ color: '#33475a', shininess: 100, specular: '#c8d4de' });
-const CLEAR_GLASS = new THREE.MeshPhongMaterial({ color: '#9fb6c8', shininess: 90, specular: '#ffffff', transparent: true, opacity: 0.32 });
+// Paint and glass are PBR so they reflect the sky (scene.environment); everything else stays on cheaper Lambert.
+const paints = new Map();
+function paint(color, side = THREE.FrontSide) {
+  const key = color + side;
+  // base colour darkened a touch: the sky reflection lightens it again, so it ends up as deep as the old flat paint
+  if (!paints.has(key)) paints.set(key, new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.78), roughness: 0.25, metalness: 0, side }));
+  return paints.get(key);
+}
+const GLASS = new THREE.MeshStandardMaterial({ color: '#4b6070', roughness: 0.05, metalness: 0.15 });
+const CLEAR_GLASS = new THREE.MeshStandardMaterial({ color: '#9fb6c8', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.32 });
 const TYRE = mat('#1b1b1b');
 const HUB = mat('#b9bcbf');
 const DARK = mat('#262626');
+const AMBER = mat('#f0a020', { emissive: '#3a2000' });
 
 const geos = new Map();
 function geo(key, make) {
@@ -30,6 +39,12 @@ function part(g, m, x = 0, y = 0, z = 0, parent) {
   return mesh;
 }
 const box = (parent, w, h, d, m, x, y, z) => part(boxGeo(w, h, d), m, x, y, z, parent);
+// rounded box and capsule, for animals and people
+const soft = (parent, w, h, d, m, x, y, z) => part(softBoxGeo(w, h, d, Math.min(w, h, d) * 0.3), m, x, y, z, parent);
+const capsuleGeo = (r, len, alongZ = false) => geo(`cap${r},${len},${alongZ}`, () => {
+  const g = new THREE.CapsuleGeometry(r, len, 4, 10);
+  return alongZ ? g.rotateX(Math.PI / 2) : g;
+});
 
 // box whose top face is narrowed/shortened — windscreens and bonnets
 function taperGeo(w, h, l, topW, topL, shiftZ) {
@@ -47,12 +62,72 @@ function taperGeo(w, h, l, topW, topL, shiftZ) {
   });
 }
 
+// Car body as one piece: the side profile (sloping bonnet, rounded tail, wheel arches cut out of the sills)
+// extruded across the width with softened edges. Same outer box as before, so the look changes, not the size.
+function bodyGeo(S) {
+  const { L, W, bodyH: H, r, clear } = S;
+  const nose = S.nose ?? 0.25; // how far the bonnet drops towards the front, as a share of body height
+  const bonnetZ = S.cabZ + S.cabL / 2; // the bonnet starts at the foot of the windscreen
+  return geo(`body${L},${W},${H},${nose}`, () => {
+    const s = new THREE.Shape();
+    const wb = L * 0.31, R = r + 0.06, cy = r - clear; // arch centre is the wheel centre, in body coordinates
+    const a0 = Math.asin(Math.min(1, Math.max(-1, -cy / R)));
+    const dz = R * Math.cos(a0);
+    s.moveTo(-L / 2 + 0.1, 0);
+    for (const z of [-wb, wb]) {
+      s.lineTo(z - dz, 0);
+      s.absarc(z, cy, R, Math.PI - a0, a0, true);
+    }
+    s.lineTo(L / 2 - 0.1, 0);
+    s.lineTo(L / 2, 0.14);
+    s.lineTo(L / 2, H * (1 - nose) * 0.8);
+    s.quadraticCurveTo(L / 2, H * (1 - nose), L / 2 - 0.3, H * (1 - nose * 0.75));
+    s.lineTo(bonnetZ, H);
+    s.lineTo(-L / 2 + 0.18, H);
+    s.quadraticCurveTo(-L / 2, H, -L / 2, H * 0.8);
+    s.lineTo(-L / 2, 0.12);
+    s.closePath();
+    const bevel = 0.07;
+    const g = new THREE.ExtrudeGeometry(s, { depth: W - 2 * bevel, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 2, curveSegments: 10 });
+    g.translate(0, 0, -(W - 2 * bevel) / 2);
+    g.rotateY(-Math.PI / 2); // profile length → +z, extrusion → across the car
+    return g;
+  });
+}
+
+// box with rounded edges and corners, for van and motorhome bodies
+function softBoxGeo(w, h, d, b = 0.1) {
+  return geo(`sb${w},${h},${d},${b}`, () => {
+    const s = new THREE.Shape();
+    const z = d / 2, y = h / 2;
+    s.moveTo(-z + b, -y);
+    s.lineTo(z - b, -y);
+    s.quadraticCurveTo(z, -y, z, -y + b);
+    s.lineTo(z, y - b);
+    s.quadraticCurveTo(z, y, z - b, y);
+    s.lineTo(-z + b, y);
+    s.quadraticCurveTo(-z, y, -z, y - b);
+    s.lineTo(-z, -y + b);
+    s.quadraticCurveTo(-z, -y, -z + b, -y);
+    const g = new THREE.ExtrudeGeometry(s, { depth: w - 2 * b, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 2, curveSegments: 4 });
+    g.translate(0, 0, -(w - 2 * b) / 2);
+    g.rotateY(-Math.PI / 2);
+    return g;
+  });
+}
+
 function wheel(parent, r, w, x, y, z, list) {
   const pivot = new THREE.Group();
   pivot.position.set(x, y, z);
-  const t = part(geo(`w${r},${w}`, () => new THREE.CylinderGeometry(r, r, w, 16).rotateZ(Math.PI / 2)), TYRE);
-  const h = part(geo(`h${r},${w}`, () => new THREE.CylinderGeometry(r * 0.55, r * 0.55, w + 0.02, 10).rotateZ(Math.PI / 2)), HUB);
-  pivot.add(t, h);
+  // tyre with rounded shoulders (a lathed profile), a silver wheel and a dark centre cap
+  const t = part(geo(`w${r},${w}`, () => {
+    const e = Math.min(w, r) * 0.22, ri = r * 0.6;
+    const pts = [[ri, -w / 2], [r - e, -w / 2], [r - e * 0.3, -w / 2 + e * 0.3], [r, -w / 2 + e], [r, w / 2 - e], [r - e * 0.3, w / 2 - e * 0.3], [r - e, w / 2], [ri, w / 2]];
+    return new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 18).rotateZ(Math.PI / 2);
+  }), TYRE);
+  const h = part(geo(`h${r},${w}`, () => new THREE.CylinderGeometry(r * 0.6, r * 0.6, w - 0.04, 14).rotateZ(Math.PI / 2)), HUB);
+  const c = part(geo(`c${r},${w}`, () => new THREE.CylinderGeometry(r * 0.2, r * 0.24, w + 0.02, 8).rotateZ(Math.PI / 2)), DARK);
+  pivot.add(t, h, c);
   parent.add(pivot);
   list.push(pivot);
   return pivot;
@@ -68,34 +143,46 @@ function spinWheels(g, e, dt) {
 const CAR_SHAPES = {
   hatch: { L: 4.0, W: 1.74, bodyH: 0.62, clear: 0.27, cabH: 0.58, cabL: 2.25, cabZ: -0.3, topL: 0.62, topW: 0.8, shift: -0.15, r: 0.31 },
   estate: { L: 4.75, W: 1.84, bodyH: 0.6, clear: 0.27, cabH: 0.6, cabL: 3.05, cabZ: -0.55, topL: 0.84, topW: 0.82, shift: -0.12, r: 0.32 },
-  suv: { L: 4.9, W: 2.02, bodyH: 0.82, clear: 0.42, cabH: 0.68, cabL: 3.0, cabZ: -0.45, topL: 0.85, topW: 0.85, shift: -0.1, r: 0.4, rails: true },
-  landrover: { L: 4.6, W: 1.95, bodyH: 0.88, clear: 0.45, cabH: 0.78, cabL: 3.0, cabZ: -0.55, topL: 0.97, topW: 0.95, shift: -0.02, r: 0.42, spare: true },
+  suv: { nose: 0.15, L: 4.9, W: 2.02, bodyH: 0.82, clear: 0.42, cabH: 0.68, cabL: 3.0, cabZ: -0.45, topL: 0.85, topW: 0.85, shift: -0.1, r: 0.4, rails: true },
+  landrover: { nose: 0.04, L: 4.6, W: 1.95, bodyH: 0.88, clear: 0.45, cabH: 0.78, cabL: 3.0, cabZ: -0.55, topL: 0.97, topW: 0.95, shift: -0.02, r: 0.42, spare: true },
   van: { L: 5.2, W: 2.0, bodyH: 1.0, clear: 0.34, r: 0.36, van: true },
   postvan: { L: 5.2, W: 2.0, bodyH: 1.0, clear: 0.34, r: 0.36, van: true },
   motorhome: { L: 6.6, W: 2.3, bodyH: 1.15, clear: 0.4, r: 0.4, motorhome: true },
 };
 
 
+// Light and plate heights: vans keep their flat fronts; cars keep the lights on the upright part of the nose and tail.
+// height in the body above which a door line clears the rear wheel arch
+const r0arch = (S) => S.r - S.clear + S.r + 0.1;
+
+function lightY(S) {
+  if (S.van || S.motorhome) return { head: 0.42, tail: 0.5, plate: 0.24, plateOut: 0.08 };
+  const front = S.bodyH * (1 - (S.nose ?? 0.25)) * 0.8;
+  return { head: Math.min(0.42, front - 0.08), tail: Math.min(0.5, S.bodyH * 0.8 - 0.08), plate: 0.14, plateOut: 0.06 };
+}
+
 export function makeCar(type, color) {
   const S = CAR_SHAPES[type] || CAR_SHAPES.hatch;
   const g = new THREE.Group();
-  const body = mat(color);
+  const body = paint(color);
   const wheels = [];
   g.userData.wheels = wheels;
   g.userData.wheelR = S.r;
+  let wiper = null;
+  let wipeT = Math.random() * 4; // each car wipes on its own beat
   const y0 = S.clear;
 
   if (S.van || S.motorhome) {
     const H = S.motorhome ? 2.55 : 1.95;
     const cabLen = S.motorhome ? 1.4 : 1.25;
     // cargo / living box
-    box(g, S.W, H - 0.1, S.L - cabLen, body, 0, y0 + (H - 0.1) / 2, -cabLen / 2);
+    part(softBoxGeo(S.W, H - 0.1, S.L - cabLen), body, 0, y0 + (H - 0.1) / 2, -cabLen / 2, g);
     // cab with sloped windscreen
     const cab = part(taperGeo(S.W, 1.25, cabLen, 0.94, 0.55, -0.25), body, 0, y0 + 0.62, S.L / 2 - cabLen / 2);
     g.add(cab);
     part(taperGeo(S.W * 0.9, 0.62, cabLen * 0.52, 0.96, 0.6, -0.12), GLASS, 0, y0 + 1.36, S.L / 2 - cabLen * 0.62, g);
     if (S.motorhome) {
-      box(g, S.W, 0.6, 1.0, body, 0, y0 + 2.2, S.L / 2 - cabLen - 0.1); // over-cab luton
+      part(softBoxGeo(S.W, 0.6, 1.0, 0.08), body, 0, y0 + 2.2, S.L / 2 - cabLen - 0.1, g); // over-cab luton
       box(g, S.W + 0.02, 0.14, S.L - cabLen - 0.2, mat('#2e6fa8'), 0, y0 + 0.9, -cabLen / 2);
       box(g, S.W + 0.02, 0.06, S.L - cabLen - 0.2, mat('#d8a43a'), 0, y0 + 1.05, -cabLen / 2);
       for (const z of [-2.2, -0.6]) {
@@ -106,9 +193,7 @@ export function makeCar(type, color) {
       box(g, S.W + 0.02, 0.12, S.L - cabLen - 0.4, mat('#f2c230'), 0, y0 + 0.75, -cabLen / 2);
     }
   } else {
-    box(g, S.W, S.bodyH, S.L, body, 0, y0 + S.bodyH / 2, 0);
-    // bonnet slope at the front
-    part(taperGeo(S.W * 0.98, 0.12, S.L * 0.3, 0.96, 0.9, -0.05), body, 0, y0 + S.bodyH + 0.04, S.L / 2 - S.L * 0.15, g);
+    part(bodyGeo(S), body, 0, y0, 0, g);
     part(taperGeo(S.W * 0.96, S.cabH, S.cabL, S.topW, S.topL, S.shift), GLASS, 0, y0 + S.bodyH + S.cabH / 2, S.cabZ, g);
     const roofL = S.cabL * S.topL * 0.98;
     box(g, S.W * 0.96 * S.topW, 0.07, roofL, body, 0, y0 + S.bodyH + S.cabH, S.cabZ + S.shift);
@@ -119,28 +204,77 @@ export function makeCar(type, color) {
       const sp = part(geo('spare', () => new THREE.CylinderGeometry(0.38, 0.38, 0.24, 14).rotateX(Math.PI / 2)), TYRE, 0, y0 + 0.7, -S.L / 2 - 0.12, g);
       sp.castShadow = true;
     }
-    // bumpers
-    box(g, S.W * 1.01, 0.16, 0.14, DARK, 0, y0 + 0.12, S.L / 2);
-    box(g, S.W * 1.01, 0.16, 0.14, DARK, 0, y0 + 0.12, -S.L / 2);
-    // wing mirrors
-    for (const x of [-1, 1]) box(g, 0.16, 0.1, 0.12, body, x * (S.W / 2 + 0.08), y0 + S.bodyH + 0.1, S.cabZ + S.cabL * 0.38);
+    // bumpers, tucked into the softened nose and tail
+    box(g, S.W * 0.97, 0.16, 0.14, DARK, 0, y0 + 0.12, S.L / 2 - 0.03);
+    box(g, S.W * 0.97, 0.16, 0.14, DARK, 0, y0 + 0.12, -S.L / 2 + 0.03);
+    // grille between the headlights, and a door pillar splitting the side glass
+    box(g, S.W * 0.36, 0.1, 0.03, DARK, 0, y0 + lightY(S).head, S.L / 2 + 0.005);
+    const bZ = S.cabZ + S.shift * 0.5 + 0.12;
+    part(taperGeo(S.W * 0.96 + 0.03, S.cabH, 0.12, S.topW, 1, 0), body, 0, y0 + S.bodyH + S.cabH / 2, bZ, g);
+    // door shut lines: front door from the windscreen foot to the pillar, a rear door behind it on the bigger cars
+    const fZ = S.cabZ + S.cabL / 2 - 0.05;
+    const doorLine = (z, yLo) => {
+      for (const x of [-1, 1]) box(g, 0.012, S.bodyH - 0.05 - yLo, 0.025, DARK, x * (S.W / 2 + 0.003), y0 + (yLo + S.bodyH - 0.05) / 2, z);
+    };
+    doorLine(fZ, 0.12);
+    doorLine(bZ - 0.06, 0.12);
+    if (type !== 'hatch') doorLine(bZ - (fZ - bZ) * 0.85, r0arch(S)); // stays above the rear wheel arch
+    // wing mirrors on short stalks at the foot of the windscreen
+    for (const x of [-1, 1]) {
+      box(g, 0.12, 0.03, 0.05, DARK, x * (S.W / 2 + 0.04), y0 + S.bodyH + 0.1, fZ - 0.12);
+      part(softBoxGeo(0.16, 0.12, 0.1, 0.03), body, x * (S.W / 2 + 0.14), y0 + S.bodyH + 0.13, fZ - 0.14, g);
+    }
+    if (type === 'hatch') {
+      // rear wiper: pivots at the foot of the tailgate glass and parks flat along it
+      const zb = S.cabZ - S.cabL / 2, zt = S.cabZ + S.shift - (S.cabL * S.topL) / 2;
+      const ang = Math.atan2(S.cabH, zt - zb);
+      const glass = new THREE.Group(); // local x across the glass, z up its slope, y out of it
+      glass.position.set(0.14, y0 + S.bodyH + S.cabH * 0.07, zb + (zt - zb) * 0.07 - 0.02);
+      glass.rotation.x = -ang;
+      g.add(glass);
+      wiper = new THREE.Group();
+      glass.add(wiper);
+      const arm = box(wiper, 0.4, 0.02, 0.025, DARK, -0.2, 0.01, 0);
+      arm.castShadow = false;
+      box(wiper, 0.05, 0.035, 0.05, DARK, 0, 0.015, 0); // the spindle
+    }
   }
 
   // lights and UK plates (white at the front, yellow at the back)
   const head = new THREE.MeshLambertMaterial({ color: '#fff7dc', emissive: '#000000' });
   g.userData.headMat = head;
+  const ly = lightY(S);
+  // each car has its own tail lights so they can glow when that car slows down
+  const tail = new THREE.MeshLambertMaterial({ color: '#a3121b', emissive: '#3a0003' });
   for (const x of [-1, 1]) {
-    box(g, 0.32, 0.12, 0.05, head, x * (S.W / 2 - 0.28), y0 + 0.42, S.L / 2 + 0.01);
-    box(g, 0.24, 0.14, 0.05, mat('#a3121b', { emissive: '#3a0003' }), x * (S.W / 2 - 0.22), y0 + 0.5, -S.L / 2 - 0.01);
+    box(g, 0.32, 0.12, 0.05, head, x * (S.W / 2 - 0.28), y0 + ly.head, S.L / 2 + 0.01);
+    box(g, 0.09, 0.1, 0.05, AMBER, x * (S.W / 2 - 0.07), y0 + ly.head, S.L / 2 - 0.005); // indicator
+    box(g, 0.24, 0.14, 0.05, tail, x * (S.W / 2 - 0.22), y0 + ly.tail, -S.L / 2 - 0.01);
   }
-  box(g, 0.52, 0.11, 0.03, mat('#f4f4f0'), 0, y0 + 0.24, S.L / 2 + 0.08);
-  box(g, 0.52, 0.11, 0.03, mat('#f2c81e'), 0, y0 + 0.3, -S.L / 2 - 0.08);
+  box(g, 0.52, 0.11, 0.03, mat('#f4f4f0'), 0, y0 + ly.plate, S.L / 2 + ly.plateOut);
+  box(g, 0.52, 0.11, 0.03, mat('#f2c81e'), 0, y0 + 0.3, -S.L / 2 - ly.plateOut);
 
   const wb = S.L * 0.31;
   for (const z of [wb, -wb]) for (const x of [-1, 1]) wheel(g, S.r, 0.24, x * (S.W / 2 - 0.13), S.r, z, wheels);
 
+  let pv = null;
+  let decel = 0;
   g.userData.animate = (e, dt) => {
     spinWheels(g, e, dt);
+    if (wiper) {
+      // in the rain: one sweep up across the glass and back every four seconds, otherwise parked flat
+      wipeT = (wipeT + dt) % 4;
+      const sweep = rainOn && wipeT < 1.2 ? Math.sin((wipeT / 1.2) * Math.PI) : 0;
+      wiper.rotation.y = sweep * 2.3; // positive turns the arm up the slope of the glass
+    }
+    // braking: speed falling faster than coasting would (smoothed so the lights don't flicker)
+    if (dt > 0) {
+      const a = pv == null ? 0 : (Math.abs(e.v) - Math.abs(pv)) / dt;
+      decel += ((a < -1.2 ? 1 : 0) - decel) * Math.min(1, dt * 8);
+      pv = e.v;
+    }
+    const lit = decel > 0.5 ? 1 : duskOn ? 0.35 : 0.1;
+    tail.emissive.setRGB(lit, lit * 0.05, lit * 0.03);
     if (duskOn) head.emissive.setRGB(0.9, 0.8, 0.55);
     else head.emissive.setRGB(0, 0, 0);
     if (e.flashT > 0 && Math.floor(e.flashT * 6) % 2 === 0) head.emissive.setRGB(1, 0.95, 0.75);
@@ -152,7 +286,7 @@ export function makeCar(type, color) {
 
 export function makeTractor(color = '#3d7a3a', { trailer = false } = {}) {
   const g = new THREE.Group();
-  const body = mat(color);
+  const body = paint(color);
   const wheels = [];
   g.userData.wheels = wheels;
   g.userData.wheelR = 0.6;
@@ -160,15 +294,15 @@ export function makeTractor(color = '#3d7a3a', { trailer = false } = {}) {
   g.add(t);
   // chassis and bonnet
   box(t, 0.8, 0.45, 3.0, DARK, 0, 0.75, 0.2);
-  part(taperGeo(0.95, 0.85, 1.9, 0.92, 0.96, 0), body, 0, 1.25, 1.05, t);
+  part(softBoxGeo(0.95, 0.85, 1.9, 0.12), body, 0, 1.25, 1.05, t);
   box(t, 0.98, 0.18, 0.12, mat('#cfcfcf'), 0, 1.3, 2.02); // grille
   box(t, 0.7, 0.35, 0.3, DARK, 0, 0.55, 2.15); // front weights
   // cab
   const cabY = 1.65;
   for (const x of [-0.68, 0.68]) for (const z of [-0.2, -1.45]) box(t, 0.07, 1.35, 0.07, DARK, x, cabY + 0.65, z);
-  box(t, 1.45, 0.08, 1.35, mat('#efefef'), 0, cabY + 1.36, -0.82); // roof
+  part(softBoxGeo(1.45, 0.1, 1.35, 0.04), mat('#efefef'), 0, cabY + 1.36, -0.82, t); // roof
   box(t, 1.3, 1.2, 1.2, CLEAR_GLASS, 0, cabY + 0.6, -0.82);
-  box(t, 1.5, 0.3, 1.4, body, 0, cabY - 0.12, -0.82);
+  part(softBoxGeo(1.5, 0.3, 1.4, 0.08), body, 0, cabY - 0.12, -0.82, t);
   // seat and driver silhouette
   box(t, 0.45, 0.5, 0.45, DARK, 0.1, cabY + 0.4, -1.0);
   part(geo('headS', () => new THREE.SphereGeometry(0.13, 10, 8)), mat('#e0b48f'), 0.1, cabY + 0.85, -0.95, t);
@@ -183,7 +317,9 @@ export function makeTractor(color = '#3d7a3a', { trailer = false } = {}) {
   wheel(t, 0.85, 0.55, 0.98, 0.85, -0.85, wheels);
   wheel(t, 0.5, 0.34, -0.85, 0.5, 1.3, wheels);
   wheel(t, 0.5, 0.34, 0.85, 0.5, 1.3, wheels);
-  for (const x of [-0.98, 0.98]) box(t, 0.6, 0.06, 1.4, body, x, 1.75, -0.85);
+  // curved mudguards over the big back wheels
+  const guard = geo('guard', () => new THREE.CylinderGeometry(0.97, 0.97, 0.62, 16, 1, true, 0.3, Math.PI - 0.75).rotateZ(Math.PI / 2));
+  for (const x of [-0.98, 0.98]) part(guard, paint(color, THREE.DoubleSide), x, 0.85, -0.85, t);
   box(t, 0.4, 0.12, 0.05, mat('#f2c81e'), 0, 1.2, -1.55);
 
   if (trailer) {
@@ -250,7 +386,7 @@ export function makeSheep(face = 'white', lamb = false) {
   const head = new THREE.Group();
   head.position.set(0, 0.7, 0.5);
   g.add(head);
-  box(head, 0.17, 0.2, 0.3, faceM, 0, 0, 0.06);
+  soft(head, 0.17, 0.2, 0.3, faceM, 0, 0, 0.06);
   box(head, 0.2, 0.05, 0.08, faceM, 0, 0.06, -0.04);
   const legs = [];
   for (const [x, z] of [[0.11, 0.25], [-0.11, 0.25], [0.11, -0.3], [-0.11, -0.3]]) {
@@ -273,11 +409,23 @@ export function makeSheep(face = 'white', lamb = false) {
   return g;
 }
 
+const hides = new Map(); // one tiled hide material per pattern, shared by every cow
 export function makeCow(breed = 'friesian') {
   const g = new THREE.Group();
   const legs = [];
   let bodyM;
-  if (breed === 'friesian') bodyM = new THREE.MeshLambertMaterial({ map: cowHideTexture(Math.floor(Math.random() * 4) + 1) });
+  if (breed === 'friesian') {
+    // the hide wraps round a rounded body now: twice round, so it reads as patches rather than one black end
+    const n = Math.floor(Math.random() * 4) + 1;
+    if (!hides.has(n)) {
+      const hide = cowHideTexture(n).clone();
+      hide.wrapS = hide.wrapT = THREE.RepeatWrapping;
+      hide.repeat.set(2, 1.5);
+      hide.needsUpdate = true;
+      hides.set(n, new THREE.MeshLambertMaterial({ map: hide }));
+    }
+    bodyM = hides.get(n);
+  }
   else if (breed === 'highland') bodyM = mat('#a5582b');
   else bodyM = mat('#1f1b19');
   const dark = breed === 'highland' ? mat('#7e3f1d') : mat('#1b1817');
@@ -288,13 +436,14 @@ export function makeCow(breed = 'friesian') {
       m.scale.set(0.95 * s, 0.85 * s, 0.9 * s);
     }
   } else {
-    box(g, 0.82, 0.8, 1.85, bodyM, 0, 1.0, 0);
+    const b = part(capsuleGeo(0.41, 1.03, true), bodyM, 0, 1.0, 0, g);
+    b.scale.y = 0.98;
   }
   const head = new THREE.Group();
   head.position.set(0, 1.15, 1.05);
   g.add(head);
-  box(head, 0.42, 0.42, 0.55, breed === 'friesian' ? mat('#1a1a1a') : dark, 0, 0, 0.12);
-  box(head, 0.36, 0.2, 0.16, mat('#d9a2a0'), 0, -0.12, 0.42);
+  soft(head, 0.42, 0.42, 0.55, breed === 'friesian' ? mat('#1a1a1a') : dark, 0, 0, 0.12);
+  soft(head, 0.36, 0.2, 0.16, mat('#d9a2a0'), 0, -0.12, 0.42);
   if (breed === 'highland') {
     box(head, 0.48, 0.2, 0.3, bodyM, 0, 0.2, 0.25); // fringe over the eyes
     const horn = geo('horn', () => new THREE.CylinderGeometry(0.03, 0.07, 0.75, 6));
@@ -309,7 +458,7 @@ export function makeCow(breed = 'friesian') {
   for (const [x, z] of [[0.28, 0.65], [-0.28, 0.65], [0.28, -0.7], [-0.28, -0.7]]) {
     const p = new THREE.Group();
     p.position.set(x, 0.62, z);
-    part(geo('cleg', () => new THREE.BoxGeometry(0.16, 0.64, 0.16)), breed === 'friesian' ? mat('#efece4') : dark, 0, -0.32, 0, p);
+    part(geo('cleg', () => softBoxGeo(0.16, 0.64, 0.16, 0.05)), breed === 'friesian' ? mat('#efece4') : dark, 0, -0.32, 0, p);
     g.add(p);
     legs.push(p);
   }
@@ -333,13 +482,13 @@ export function makeDog() {
   const g = new THREE.Group();
   const black = mat('#141414');
   const white = mat('#f2f0ea');
-  box(g, 0.24, 0.24, 0.62, black, 0, 0.42, 0);
+  part(capsuleGeo(0.12, 0.38, true), black, 0, 0.42, 0, g);
   box(g, 0.2, 0.18, 0.18, white, 0, 0.38, 0.28);
   const head = new THREE.Group();
   head.position.set(0, 0.58, 0.36);
   g.add(head);
-  box(head, 0.18, 0.18, 0.2, black, 0, 0, 0);
-  box(head, 0.1, 0.09, 0.14, white, 0, -0.04, 0.14);
+  soft(head, 0.18, 0.18, 0.2, black, 0, 0, 0);
+  soft(head, 0.1, 0.09, 0.14, white, 0, -0.04, 0.14);
   for (const x of [-0.06, 0.06]) box(head, 0.05, 0.09, 0.03, black, x, 0.12, -0.03);
   const tail = box(g, 0.06, 0.06, 0.32, black, 0, 0.5, -0.42);
   tail.rotation.x = -0.6;
@@ -381,12 +530,24 @@ export function makePerson({ style = 'rambler', seed = Math.random(), seated = f
   for (const x of [-0.1, 0.1]) {
     const p = new THREE.Group();
     p.position.set(x, hip, 0);
-    part(geo('leg', () => new THREE.BoxGeometry(0.15, 0.86, 0.17)), trousers, 0, -0.43, 0, p);
-    part(geo('boot', () => new THREE.BoxGeometry(0.16, 0.12, 0.26)), mat(style === 'farmer' ? '#25331f' : '#3b2a1e'), 0, -0.84, 0.04, p);
+    const boot = mat(style === 'farmer' ? '#25331f' : '#3b2a1e');
+    if (seated === true) {
+      // sitting: thigh forward, knee bent, shin hanging down to the boot
+      part(capsuleGeo(0.08, 0.3), trousers, 0, -0.22, 0, p);
+      const knee = new THREE.Group();
+      knee.position.y = -0.44;
+      knee.rotation.x = 1.45;
+      part(capsuleGeo(0.075, 0.36), trousers, 0, -0.23, 0, knee);
+      part(geo('boot', () => softBoxGeo(0.16, 0.12, 0.26, 0.04)), boot, 0, -0.48, 0.04, knee);
+      p.add(knee);
+    } else {
+      part(capsuleGeo(0.08, 0.7), trousers, 0, -0.43, 0, p);
+      part(geo('boot', () => softBoxGeo(0.16, 0.12, 0.26, 0.04)), boot, 0, -0.84, 0.04, p);
+    }
     g.add(p);
     legs.push(p);
   }
-  box(g, 0.44, 0.62, 0.26, jacket, 0, hip + 0.31, 0);
+  soft(g, 0.44, 0.62, 0.26, jacket, 0, hip + 0.31, 0);
   const head = part(geo('head', () => new THREE.SphereGeometry(0.13, 12, 10)), skin, 0, hip + 0.78, 0, g);
   if (style === 'farmer') {
     box(g, 0.3, 0.07, 0.34, mat('#6b5a3e'), 0, hip + 0.9, 0.03);
@@ -396,12 +557,12 @@ export function makePerson({ style = 'rambler', seed = Math.random(), seated = f
   } else if (pick([0, 1, 1], 4)) {
     part(geo('beanie', () => new THREE.SphereGeometry(0.14, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2)), mat(pick(JACKETS, 5)), 0, hip + 0.84, 0, g);
   }
-  if (style === 'rambler') box(g, 0.34, 0.42, 0.18, mat(pick(['#334455', '#7b2a2a', '#3b5d2e'], 6)), 0, hip + 0.36, -0.22);
+  if (style === 'rambler') soft(g, 0.34, 0.42, 0.18, mat(pick(['#334455', '#7b2a2a', '#3b5d2e'], 6)), 0, hip + 0.36, -0.22);
   const arms = [];
   for (const x of [-0.28, 0.28]) {
     const p = new THREE.Group();
     p.position.set(x, hip + 0.58, 0);
-    part(geo('arm', () => new THREE.BoxGeometry(0.11, 0.6, 0.12)), jacket, 0, -0.28, 0, p);
+    part(capsuleGeo(0.06, 0.48), jacket, 0, -0.28, 0, p);
     part(geo('hand', () => new THREE.SphereGeometry(0.06, 6, 5)), skin, 0, -0.6, 0, p);
     g.add(p);
     arms.push(p);
@@ -448,10 +609,11 @@ export function makeHorse(seed = Math.random()) {
   const dark = mat('#2a1a10');
   const horse = new THREE.Group();
   g.add(horse);
-  box(horse, 0.56, 0.68, 1.6, coat, 0, 1.3, 0);
-  const neck = box(horse, 0.3, 0.75, 0.38, coat, 0, 1.75, 0.82);
+  const hb = part(capsuleGeo(0.34, 0.92, true), coat, 0, 1.3, 0, horse);
+  hb.scale.x = 0.82;
+  const neck = soft(horse, 0.3, 0.75, 0.38, coat, 0, 1.75, 0.82);
   neck.rotation.x = 0.55;
-  const head = box(horse, 0.24, 0.26, 0.6, coat, 0, 2.05, 1.15);
+  const head = soft(horse, 0.24, 0.26, 0.6, coat, 0, 2.05, 1.15);
   head.rotation.x = 0.5;
   box(horse, 0.08, 0.5, 0.36, dark, 0, 1.92, 0.7); // mane
   const tail = box(horse, 0.12, 0.7, 0.12, dark, 0, 1.25, -0.88);
@@ -460,7 +622,7 @@ export function makeHorse(seed = Math.random()) {
   for (const [x, z] of [[0.18, 0.62], [-0.18, 0.62], [0.18, -0.62], [-0.18, -0.62]]) {
     const p = new THREE.Group();
     p.position.set(x, 1.0, z);
-    part(geo('hleg', () => new THREE.BoxGeometry(0.13, 1.0, 0.14)), coat, 0, -0.5, 0, p);
+    part(geo('hleg', () => softBoxGeo(0.13, 1.0, 0.14, 0.04)), coat, 0, -0.5, 0, p);
     part(geo('hoof', () => new THREE.BoxGeometry(0.15, 0.08, 0.16)), dark, 0, -0.98, 0, p);
     horse.add(p);
     legs.push(p);
@@ -528,7 +690,7 @@ export function makeCyclist(seed = Math.random(), touring = false) {
   const torso = new THREE.Group();
   torso.position.set(0, hipY, hipZ);
   torso.rotation.x = lean;
-  box(torso, 0.36, 0.58, 0.22, jersey, 0, 0.29, 0);
+  soft(torso, 0.36, 0.58, 0.22, jersey, 0, 0.29, 0);
   const head = new THREE.Group();
   head.position.set(0, 0.72, 0.02);
   head.rotation.x = -lean * 0.8; // eyes up the road
@@ -537,8 +699,8 @@ export function makeCyclist(seed = Math.random(), touring = false) {
   torso.add(head);
   g.add(torso);
 
-  // limbs are unit boxes stretched between two joints each frame
-  const limbG = geo('limb', () => new THREE.BoxGeometry(1, 1, 1));
+  // limbs are unit cylinders stretched between two joints each frame
+  const limbG = geo('limb', () => new THREE.CylinderGeometry(0.5, 0.5, 1, 8));
   const limb = (m, w) => {
     const mesh = part(limbG, m, 0, 0, 0, g);
     mesh.userData.w = w;
@@ -582,7 +744,8 @@ export function makeCyclist(seed = Math.random(), touring = false) {
   const pose = (phase, wave, time) => {
     for (const [i, sd] of sides.entries()) {
       const a = phase + i * Math.PI;
-      sd.foot.set(sd.sx * 0.13, crankC.y + 0.17 * Math.sin(a), crankC.z + 0.17 * Math.cos(a));
+      // as the phase grows the front pedal goes down and the bottom one goes back, like a real bike moving forward (+z)
+      sd.foot.set(sd.sx * 0.13, crankC.y - 0.17 * Math.sin(a), crankC.z + 0.17 * Math.cos(a));
       joint(sd.hip, sd.foot, 0.44, sd.knee);
       place(sd.thigh, sd.hip, sd.knee);
       place(sd.shin, sd.knee, sd.foot);
@@ -647,6 +810,8 @@ export function makeGate(open = false) {
     const hinge = new THREE.Matrix4().makeRotationY(open ? -1.45 : 0).setPosition(-1.7, 0, 0);
     const parts = leaf.map(([w, h, d, m]) => [w, h, d, hinge.clone().multiply(m)]);
     parts.push([0.2, 1.5, 0.2, M(-1.8, 0.75, 0)], [0.2, 1.5, 0.2, M(1.8, 0.75, 0)]);
+    // weathered caps on the posts and a latch on the closing post
+    parts.push([0.26, 0.07, 0.26, M(-1.8, 1.53, 0)], [0.26, 0.07, 0.26, M(1.8, 1.53, 0)], [0.16, 0.06, 0.1, M(1.66, 1.05, 0)]);
     return mergedBoxes(parts);
   });
   const mesh = new THREE.Mesh(geom, mat('#8f7e63'));
@@ -657,6 +822,8 @@ export function makeGate(open = false) {
 // dusk runs switch every car's headlights on
 let duskOn = false;
 export const setDusk = (on) => (duskOn = on);
+let rainOn = false;
+export const setRain = (on) => (rainOn = on);
 
 export function makeModel(e, region) {
   switch (e.kind) {

@@ -160,11 +160,11 @@ export class Road {
       let hw = lerp(R.halfWidth[0], R.halfWidth[1], t);
       // the village street is wide enough for two cars
       hw = lerp(hw, 2.7, smoothstep(this.village.s0 - 30, this.village.s0 + 10, s));
-      // the pub car park at the end
+      // the pub car park opens off the left of the street, just before the junction at the end
       const park = smoothstep(this.length - 45, this.length - 25, s) * 2.8;
       this.hw[i] = hw;
       this.wL[i] = hw + park;
-      this.wR[i] = hw + park;
+      this.wR[i] = hw;
     }
   }
 
@@ -226,7 +226,7 @@ export class Road {
         this.vR[i] = vR;
       }
     }
-    // the village: low garden walls
+    // the village: low garden walls, open on the left where the pub car park is
     for (let i = 0; i < this.n; i++) {
       const s = i * STEP;
       if (s > this.village.s0) {
@@ -235,6 +235,7 @@ export class Road {
         this.vL[i] = 1.2;
         this.vR[i] = 1.2;
       }
+      if (s > this.length - 38) this.gapL[i] = 1;
     }
     smoothArray(this.vL, this.bL, 6); // use bL/bR as scratch for smoothed verges
     this.vL.set(this.bL);

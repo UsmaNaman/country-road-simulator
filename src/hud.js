@@ -1,5 +1,6 @@
 // DOM heads-up display: score, speed, condition, progress, toasts, hints, wave prompt and minimap.
 import { MPH } from './config.js';
+import { instruments } from './instruments.js';
 
 const $ = (id) => document.getElementById(id);
 export const fmtTime = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
@@ -7,6 +8,7 @@ export const fmtTime = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)
 export class HUD {
   constructor() {
     this.root = $('hud');
+    this.instruments = $('instruments');
     this.el = {
       score: $('hud-score'),
       streak: $('hud-streak'),
@@ -69,6 +71,7 @@ export class HUD {
 
   update(sim, game) {
     this.frame++;
+    instruments(this.instruments, game);
     const p = sim.player;
     const mph = Math.round(Math.abs(p.v) * MPH);
     this.set('score', this.el.score, sim.score.total.toLocaleString('en-GB'));
