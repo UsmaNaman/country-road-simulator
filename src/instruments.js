@@ -218,20 +218,23 @@ function poly(g, pts, fill) {
 // knuckles on top and the fingers curling away behind it, the thumb rests along the inside towards the spoke, and
 // the forearm runs from the wrist down and out of the bottom of the view in a jacket sleeve. Everything turns with
 // the wheel except the elbows.
-function hands(g, steer) {
+// farm: the tractor driver, in yellow work gloves and a waxed jacket, on the tractor's smaller wheel
+function hands(g, steer, farm = false) {
   const turn = -steer * 3.6;
   const k = dusk ? 0.5 : 1;
-  const glove = shade('#6b4a35', k),
-    gloveHi = shade('#8a6248', k),
-    gloveLo = shade('#3e2a1c', k),
-    seam = shade('#24170f', k);
-  const coat = shade('#2f3f55', k),
-    coatHi = shade('#41577a', k),
-    coatLo = shade('#1b2431', k);
+  const R = farm ? TRACTOR_R : WHEEL_R,
+    Y = farm ? TRACTOR_Y : WHEEL_Y;
+  const glove = shade(farm ? '#c99a3e' : '#6b4a35', k),
+    gloveHi = shade(farm ? '#e2b860' : '#8a6248', k),
+    gloveLo = shade(farm ? '#8c6626' : '#3e2a1c', k),
+    seam = shade(farm ? '#4a3612' : '#24170f', k);
+  const coat = shade(farm ? '#4a4c2e' : '#2f3f55', k),
+    coatHi = shade(farm ? '#66683f' : '#41577a', k),
+    coatLo = shade(farm ? '#2c2e1a' : '#1b2431', k);
   for (const dir of [-1, 1]) {
     const a = dir * 0.72 + turn; // angle from the top of the rim
-    const hx = Math.sin(a) * WHEEL_R,
-      hy = WHEEL_Y - Math.cos(a) * WHEEL_R;
+    const hx = Math.sin(a) * R,
+      hy = Y - Math.cos(a) * R;
     const c = Math.cos(a),
       s = Math.sin(a);
     // local frame at the grip: u along the rim (clockwise), v outward from the hub
@@ -620,6 +623,176 @@ function cockpit(g, w, h, game) {
   g.restore();
 }
 
+// ---------------- tractor cab ----------------
+// A tractor sits you up high in a glass box: slim corner pillars, a long bonnet with its exhaust stack and air
+// pre-cleaner out in front, a small painted instrument pod on the steering column, a thin black three-spoke wheel
+// with a spinner knob, and the hydraulic levers by your right knee.
+const TRACTOR_R = 215;
+const TRACTOR_Y = 70;
+
+// White-faced agricultural dial with black figures.
+function farmDial(g, x, y, r, value, max, label, step) {
+  g.save();
+  g.translate(x, y);
+  circle(g, 0, 0, r + 4, '#111', '#2a2d2c', 3);
+  circle(g, 0, 0, r, dusk ? '#e9d9a8' : '#f2f0e6', null);
+  const theta = (n) => (0.75 + 1.5 * n) * Math.PI;
+  g.fillStyle = '#16191a';
+  g.textAlign = 'center';
+  g.font = `bold ${Math.round(r * 0.2)}px Arial`;
+  for (let v = 0; v <= max; v += step / 2) {
+    const a = theta(v / max),
+      c = Math.cos(a),
+      s = Math.sin(a),
+      major = Math.abs(v % step) < 1e-6;
+    line(g, c * r * (major ? 0.74 : 0.82), s * r * (major ? 0.74 : 0.82), c * r * 0.9, s * r * 0.9, v > max * 0.85 ? '#c8261f' : '#16191a', major ? 2.5 : 1.2);
+    if (major) g.fillText(String(v), c * r * 0.56, s * r * 0.56 + r * 0.07);
+  }
+  g.font = `bold ${Math.round(r * 0.15)}px Arial`;
+  g.fillText(label, 0, -r * 0.22); // above the hub, clear of the figures at the bottom
+  const a = theta(Math.min(value / max, 1));
+  line(g, 0, 0, Math.cos(a) * r * 0.82, Math.sin(a) * r * 0.82, '#e0461f', 3);
+  circle(g, 0, 0, r * 0.1, '#16191a');
+  g.restore();
+}
+
+function lever(g, x0, y0, x1, y1, knob) {
+  line(g, x0, y0, x1, y1, '#3a3e40', 9);
+  line(g, x0 - 2, y0, x1 - 2, y1, '#8d9496', 2);
+  circle(g, x1, y1, 15, knob, '#111', 2);
+  circle(g, x1 - 4, y1 - 5, 4, 'rgba(255,255,255,0.45)');
+}
+
+function tractorCab(g, w, h, game) {
+  const sim = game.sim,
+    p = sim.player,
+    mph = Math.abs(p.v) * MPH;
+  dusk = !!game.region.atDusk;
+  const k = dusk ? 0.55 : 1;
+  const paint = shade(game.colour.startsWith('#') ? game.colour : '#3d7a3a', k),
+    paintHi = shade(game.colour.startsWith('#') ? game.colour : '#3d7a3a', 1.35 * k),
+    paintLo = shade(game.colour.startsWith('#') ? game.colour : '#3d7a3a', 0.6 * k);
+  const portrait = h > w;
+  const scale = portrait ? Math.min(h / 740, w / 600) : Math.min(h / 740, w / 1160);
+  const base = h - (portrait ? game.touchH || 0 : 0);
+  const left = -w / 2 / scale,
+    right = -left,
+    top = -base / scale;
+  const oy = base + Math.min(5, p.longAcc) * scale * 0.8 - (game.headBob || 0) * 600 * scale;
+  g.save();
+  g.translate(w / 2, oy);
+  g.scale(scale, scale);
+
+  // bonnet: a long painted hood narrowing away from the cab, with a ridge down the middle and louvres on the sides
+  const hoodTop = top * 0.47,
+    hoodBase = -150;
+  const hood = g.createLinearGradient(0, hoodTop, 0, hoodBase);
+  hood.addColorStop(0, paintHi);
+  hood.addColorStop(1, paintLo);
+  g.fillStyle = hood;
+  g.beginPath();
+  g.moveTo(-200, hoodBase);
+  g.lineTo(-62, hoodTop + 8);
+  g.quadraticCurveTo(0, hoodTop - 6, 62, hoodTop + 8);
+  g.lineTo(200, hoodBase);
+  g.closePath();
+  g.fill();
+  line(g, 0, hoodTop, 0, hoodBase, shade('#ffffff', 0.25 * k + 0.1), 3);
+  for (let i = 1; i < 6; i++) {
+    const t = i / 6,
+      y = hoodTop + (hoodBase - hoodTop) * t,
+      x = 62 + (200 - 62) * t;
+    for (const dir of [-1, 1]) line(g, dir * (x - 8), y, dir * (x - 8 - 24 * t), y, paintLo, 3);
+  }
+  // air pre-cleaner bowl on the left and the exhaust stack with its rain flap on the right
+  const ey = hoodBase + (hoodTop - hoodBase) * 0.55;
+  g.fillStyle = shade('#1c1f20', k);
+  g.fillRect(-120, ey - 70, 18, 72);
+  circle(g, -111, ey - 78, 16, shade('#2b2f30', k), shade('#111', k), 2);
+  g.fillStyle = shade('#151718', k);
+  g.fillRect(92, top * 0.62, 16, ey - top * 0.62 + 4);
+  g.save();
+  g.translate(108, top * 0.62);
+  g.rotate(-0.5 - Math.min(0.5, mph / 50)); // the flap lifts as the engine works harder
+  g.fillRect(-20, -4, 22, 5);
+  g.restore();
+
+  // cab frame: slim black corner pillars, the door frame and the roof edge
+  g.fillStyle = '#121414';
+  g.fillRect(left, top, 34, -top + 10);
+  g.fillRect(right - 34, top, 34, -top + 10);
+  line(g, left + 34, top * 0.45, left + 120, top * 0.45, '#121414', 10); // door handle rail
+  g.fillStyle = shade('#3b3f3d', k);
+  g.fillRect(left, top, right - left, 46);
+  line(g, left, top + 46, right, top + 46, '#121414', 6);
+
+  // floor and front bulkhead, then the instrument pod on the steering column
+  g.fillStyle = shade('#262a29', k);
+  g.beginPath();
+  g.moveTo(left, 10 + (h - base) / scale);
+  g.lineTo(left, -110);
+  g.lineTo(-200, hoodBase);
+  g.lineTo(200, hoodBase);
+  g.lineTo(right, -110);
+  g.lineTo(right, 10 + (h - base) / scale);
+  g.fill();
+  line(g, -200, hoodBase, 200, hoodBase, '#121414', 5);
+  g.fillStyle = paint;
+  g.beginPath();
+  g.roundRect(-170, -255, 340, 110, 26);
+  g.fill();
+  g.fillStyle = shade('#1a1d1d', k);
+  g.beginPath();
+  g.roundRect(-158, -246, 316, 92, 20);
+  g.fill();
+  glow(g, () => {
+    farmDial(g, -78, -200, 40, 8 + Math.min(17, mph * 0.7), 25, 'RPM×100', 5);
+    farmDial(g, 78, -200, 40, mph, 30, 'MPH', 10);
+  });
+  // warning lamps between the dials, and the F-N-R shuttle indicator
+  const lamps = [
+    ['#ff4a3a', (game.handbrake || 0) > 0.5],
+    ['#ffb12e', sim.health < 50],
+    ['#46d36a', p.v > 0.2],
+  ];
+  lamps.forEach(([c, on], i) => circle(g, 0, -232 + i * 20, 6, on ? c : '#2c3132', '#0c0e0e', 1.5));
+  game.handbrake = (game.handbrake || 0) + ((Math.abs(p.v) < 0.3 ? 1 : 0) - (game.handbrake || 0)) * 0.12;
+  g.fillStyle = '#ffcf70';
+  g.font = 'bold 15px monospace';
+  g.textAlign = 'center';
+  g.fillText(p.v < -0.2 ? 'R' : p.v > 0.2 ? 'F' : 'N', 0, -162);
+
+  // levers: the gear lever by the left knee, the hydraulic linkage levers by the right
+  if (!portrait) {
+    // an upright phone has no room beside the wheel for them
+    lever(g, left + 150, 40, left + 190, -70, '#1b1d1e');
+    lever(g, right - 150, 40, right - 210, -90, '#c8261f');
+    lever(g, right - 115, 40, right - 160, -60, '#e2b41e');
+    lever(g, right - 85, 40, right - 110, -36, '#1b1d1e');
+  }
+
+  // steering column and the thin hard-plastic wheel, with a spinner knob for one-handed turns in the yard
+  g.fillStyle = '#151718';
+  g.fillRect(-26, -150, 52, 170);
+  g.save();
+  g.translate(0, TRACTOR_Y);
+  g.rotate(-p.steer * 3.6);
+  circle(g, 0, 0, TRACTOR_R, null, '#0b0c0c', 24);
+  circle(g, 0, 0, TRACTOR_R - 4, null, '#2a2d2e', 8);
+  for (const a of [Math.PI / 2, Math.PI * 1.17, Math.PI * 1.83]) {
+    line(g, 0, 0, Math.cos(a) * TRACTOR_R, Math.sin(a) * TRACTOR_R, '#0b0c0c', 18);
+    line(g, 0, 0, Math.cos(a) * (TRACTOR_R - 10), Math.sin(a) * (TRACTOR_R - 10), '#2a2d2e', 4);
+  }
+  circle(g, 0, 0, 44, '#111314', '#2a2d2e', 4);
+  circle(g, 0, 0, 20, paint);
+  // spinner knob, low on the right of the rim
+  circle(g, Math.cos(0.35) * TRACTOR_R, Math.sin(0.35) * TRACTOR_R, 17, '#151718', '#3d4244', 3);
+  circle(g, Math.cos(0.35) * TRACTOR_R - 5, Math.sin(0.35) * TRACTOR_R - 6, 5, 'rgba(255,255,255,0.35)');
+  g.restore();
+  hands(g, p.steer, true);
+  g.restore();
+}
+
 export function instruments(cv, game) {
   const cab = game.camIndex === 1 && !game.arrived && !game.attract;
   cv.hidden = !cab;
@@ -641,7 +814,8 @@ export function instruments(cv, game) {
   game.dropT = now;
   if (game.sim.vehicle.id !== 'tractor') raindrops(g, w, h, game, dt);
   if (game.sim.vehicle.id !== 'tractor') roof(g, w, h, game);
-  cockpit(g, w, h, game);
+  if (game.sim.vehicle.id === 'tractor') tractorCab(g, w, h, game);
+  else cockpit(g, w, h, game);
   if (game.doorGlass.visible && game.mirrorOn) doorMirror(g, w, game.doorMirrorRect, game.colour);
 }
 
