@@ -206,18 +206,10 @@ function smooth(g, pts) {
   }
   g.closePath();
 }
-function poly(g, pts, fill) {
-  g.fillStyle = fill;
-  g.beginPath();
-  pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
-  g.closePath();
-  g.fill();
-}
 
-// The driver's gloved hands at ten to two, seen from the seat: the back of each hand lies over the rim with the
-// knuckles on top and the fingers curling away behind it, the thumb rests along the inside towards the spoke, and
-// the forearm runs from the wrist down and out of the bottom of the view in a jacket sleeve. Everything turns with
-// the wheel except the elbows.
+// The driver's gloved hands at ten to two, seen from the seat: only the back of each hand shows, laid over the rim
+// in line with the forearm, with the fingers and thumb out of sight behind it. The hands turn with the wheel; the
+// elbows stay put.
 // farm: the tractor driver, in yellow work gloves and a waxed jacket, on the tractor's smaller wheel
 function hands(g, steer, farm = false) {
   const turn = -steer * 3.6;
@@ -235,119 +227,74 @@ function hands(g, steer, farm = false) {
     const a = dir * 0.72 + turn; // angle from the top of the rim
     const hx = Math.sin(a) * R,
       hy = Y - Math.cos(a) * R;
-    const c = Math.cos(a),
-      s = Math.sin(a);
-    // local frame at the grip: u along the rim (clockwise), v outward from the hub
-    const L = (u, v) => [hx + u * c + v * s, hy + u * s - v * c];
-
-    // forearm: from the back of the hand, outside the rim, down to an elbow by the driver's side
-    const [bx, by] = L(0, 40);
-    const ex = dir * 560,
-      ey = 460;
-    const dx = ex - bx,
-      dy = ey - by,
-      len = Math.hypot(dx, dy),
-      nx = -dy / len,
-      ny = dx / len;
-    const band = (w0, w1, t0, t1, off = 0) => {
-      const p = (t, w, sgn) => [bx + dx * t + nx * (sgn * w + off), by + dy * t + ny * (sgn * w + off)];
-      return [p(t0, w0, 1), p(t1, w1, 1), p(t1, w1, -1), p(t0, w0, -1)];
-    };
-    // sleeve: a rounded tube widening towards the elbow, lit along its upper side, with a few creases
-    const at = (t, off) => [bx + dx * t + nx * off, by + dy * t + ny * off];
-    const wAt = (t) => 30 + 40 * t;
-    const mid = at(0.5, 0);
-    const lit = g.createLinearGradient(mid[0] + nx * 50 * dir, mid[1] + ny * 50 * dir, mid[0] - nx * 50 * dir, mid[1] - ny * 50 * dir);
-    lit.addColorStop(0, coatHi);
-    lit.addColorStop(0.45, coat);
-    lit.addColorStop(1, coatLo);
-    g.fillStyle = lit;
-    g.beginPath();
-    let q = at(0.04, wAt(0.04));
-    g.moveTo(q[0], q[1]);
-    let c1 = at(0.5, wAt(0.5) + 8),
-      e1 = at(1, wAt(1));
-    g.quadraticCurveTo(c1[0], c1[1], e1[0], e1[1]);
-    q = at(1, -wAt(1));
-    g.lineTo(q[0], q[1]);
-    c1 = at(0.5, -wAt(0.5) - 8);
-    e1 = at(0.04, -wAt(0.04));
-    g.quadraticCurveTo(c1[0], c1[1], e1[0], e1[1]);
-    g.closePath();
-    g.fill();
-    g.strokeStyle = shade('#121922', k);
-    g.lineWidth = 2;
-    g.stroke();
-    for (const [t, o, l] of [[0.2, -8, 18], [0.3, 10, 22], [0.42, -4, 26]]) {
-      const [cx0, cy0] = at(t, o - l / 2),
-        [cx1, cy1] = at(t + 0.03, o + l / 2);
-      line(g, cx0, cy0, cx1, cy1, coatLo, 2.5);
-    }
-    poly(g, band(32, 35, 0.02, 0.09), coatLo); // cuff
-
+    const dx = dir * 560 - hx,
+      dy = 460 - hy,
+      len = Math.hypot(dx, dy);
     g.save();
     g.translate(hx, hy);
-    g.rotate(a); // now +x runs along the rim and -y points outward
+    g.rotate(Math.atan2(dy, dx) - Math.PI / 2);
+    g.scale(dir, 1); // now +y runs down the arm to the elbow, and +x is the outer, lit side of either arm
+
     // soft shadow the hand throws across the rim
     g.fillStyle = 'rgba(0,0,0,0.28)';
     g.beginPath();
-    g.ellipse(dir * 6, 10, 46, 20, 0, 0, Math.PI * 2);
+    g.ellipse(-6, 6, 46, 48, 0, 0, Math.PI * 2);
     g.fill();
-    // fingers cross the front of the rim and curl away behind its inner edge, darkening as they go
-    const fade = g.createLinearGradient(0, -6, 0, 20);
-    fade.addColorStop(0, glove);
-    fade.addColorStop(1, gloveLo);
-    for (let f = 0; f < 4; f++) {
-      const x = dir * (-26 + f * 17) + dir * 4;
-      g.fillStyle = fade;
-      g.beginPath();
-      g.roundRect(x - 8, -12, 16, 31 - Math.abs(f - 1.5) * 3, [4, 4, 8, 8]);
-      g.fill();
-      g.strokeStyle = seam;
-      g.lineWidth = 1.5;
-      g.stroke();
-    }
-    // thumb: a short pad hooked over the inner edge of the rim beside the index finger
-    g.fillStyle = glove;
+
+    // back of the hand: narrow at the wrist, widest at a row of four soft knuckles along the far edge
     g.beginPath();
-    g.ellipse(-dir * 34, 4, 10, 15, dir * 0.5, 0, Math.PI * 2);
-    g.fill();
-    g.strokeStyle = seam;
-    g.lineWidth = 1.5;
-    g.stroke();
-    g.fillStyle = gloveHi;
-    g.beginPath();
-    g.ellipse(-dir * 36, 0, 4, 7, dir * 0.5, 0, Math.PI * 2);
-    g.fill();
-    // back of the hand, resting on the outside of the rim, with a row of knuckles along its front edge
-    g.beginPath();
-    g.moveTo(-34, -14);
-    for (let f = 0; f < 4; f++) {
-      const x0 = -34 + f * 17,
-        x1 = x0 + 17;
-      g.quadraticCurveTo((x0 + x1) / 2, -4, x1, -14);
-    }
-    g.bezierCurveTo(44, -30, 30, -52, 10, -54);
-    g.lineTo(-10, -54);
-    g.bezierCurveTo(-30, -52, -44, -30, -34, -14);
+    g.moveTo(-27, 60);
+    g.bezierCurveTo(-32, 34, -46, 10, -38, -24);
+    g.quadraticCurveTo(-29, -54, -19, -37);
+    g.quadraticCurveTo(-9, -58, 0, -39);
+    g.quadraticCurveTo(10, -54, 18, -34);
+    g.quadraticCurveTo(28, -44, 35, -18);
+    g.bezierCurveTo(42, 12, 32, 34, 27, 60);
     g.closePath();
-    const back = g.createLinearGradient(0, -54, 0, -6);
+    const back = g.createLinearGradient(-40, 20, 40, -20);
     back.addColorStop(0, gloveLo);
-    back.addColorStop(0.6, glove);
+    back.addColorStop(0.5, glove);
     back.addColorStop(1, gloveHi);
     g.fillStyle = back;
     g.fill();
     g.strokeStyle = seam;
     g.lineWidth = 2;
     g.stroke();
-    // tendon lines and a stitched seam on the back of the glove
-    for (let f = 0; f < 3; f++) line(g, -12 + f * 12, -40, -17 + f * 17, -16, shade('#5b3f2c', k), 2);
-    // wrist strap with a press stud, as on leather driving gloves
-    g.fillStyle = gloveLo;
+    // light catching each knuckle
+    g.fillStyle = gloveHi;
+    g.globalAlpha = 0.55;
+    for (const [x, y] of [[-28, -31], [-9, -39], [10, -37], [27, -25]]) {
+      g.beginPath();
+      g.ellipse(x, y, 5.5, 4, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+
+    // jacket sleeve: a tube widening from the wrist to the elbow, over the end of the glove
+    const lit = g.createLinearGradient(-50, 0, 50, 0);
+    lit.addColorStop(0, coatLo);
+    lit.addColorStop(0.55, coat);
+    lit.addColorStop(1, coatHi);
+    g.fillStyle = lit;
     g.beginPath();
-    g.roundRect(-22, -53, 44, 9, 4);
+    g.moveTo(-33, 48);
+    g.quadraticCurveTo(-60, len / 2, -70, len);
+    g.lineTo(70, len);
+    g.quadraticCurveTo(60, len / 2, 33, 48);
+    g.quadraticCurveTo(0, 58, -33, 48);
+    g.closePath();
     g.fill();
-    circle(g, dir * 12, -48.5, 3.2, shade('#c9b48a', k), seam, 1);
+    g.strokeStyle = shade('#121922', k);
+    g.lineWidth = 2;
+    g.stroke();
+    // cuff seam and a few creases
+    g.strokeStyle = coatLo;
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(-35, 64);
+    g.quadraticCurveTo(0, 74, 35, 64);
+    g.stroke();
+    for (const [t, x, l] of [[0.28, 8, 18], [0.38, -10, 22], [0.5, 4, 26]]) line(g, x - l / 2, len * t, x + l / 2, len * t + 9, coatLo, 2.5);
     g.restore();
   }
 }
