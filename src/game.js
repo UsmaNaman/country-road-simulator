@@ -228,7 +228,8 @@ export class Game {
     const shortLandscape = h < 500 && w > h;
     const mw = shortLandscape ? w * 0.28 : Math.min(380, w * 0.42);
     const mh = mw / 4;
-    const top = !shortLandscape && w < 700 ? 82 : 10;
+    // upright phones: below the score and route panels, which meet the pause button across the top (--mirror-end in style.css)
+    const top = !shortLandscape && w <= 700 ? 104 : 10;
     this.mirrorFrame.scale.set(mw + 10, mh + 10, 1);
     this.mirrorFrame.position.set(w / 2, h - top - mh / 2, 0);
     this.mirrorGlass.scale.set(mw, mh, 1);
