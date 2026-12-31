@@ -1006,6 +1006,10 @@ section h2 {
   }
 }
 @media (max-width: 700px) {
+  #hud {
+    /* bottom edge of the rear-view mirror: game.js puts it 104px down, 42vw wide and a quarter as tall, in a 5px frame */
+    --mirror-end: calc(109px + 10.5vw);
+  }
   .hud-score {
     top: 8px;
     left: 8px;
@@ -1029,7 +1033,7 @@ section h2 {
   }
   #hint,
   #hint.show {
-    top: 136px;
+    top: calc(var(--mirror-end) + 8px);
     bottom: auto;
     left: 8px;
     right: 8px;
@@ -1047,7 +1051,7 @@ section h2 {
     height: 36px;
   }
   #toasts {
-    top: 214px;
+    top: calc(var(--mirror-end) + 86px);
   }
   .hud-speed {
     left: 8px;
@@ -1503,6 +1507,21 @@ input {
   }
   #hud.cab #minimap {
     display: none;
+  }
+}
+
+/* upright phones, driver's view: speed and map go below the mirror, with hints under the speed panel beside the map */
+@media (max-width: 700px) and (min-height: 501px) {
+  #hud.cab .hud-speed,
+  #hud.cab .hud-right {
+    top: calc(var(--mirror-end) + 8px);
+  }
+  #hud.cab #hint {
+    top: calc(var(--mirror-end) + 100px);
+    right: 146px;
+  }
+  #hud.cab #toasts {
+    top: calc(var(--mirror-end) + 200px);
   }
 }
 
